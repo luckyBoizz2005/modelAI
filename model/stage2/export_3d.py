@@ -1,0 +1,260 @@
+"""Export unmodified test masks as physical 3D surfaces, rotating GIFs and VTK volumes."""
+
+import argparse
+import base64
+import csv
+import html
+import json
+import os
+import struct
+import zipfile
+from pathlib import Path
+
+import numpy as np
+
+from .data import grid_from_dataset, read_json, write_json
+from .metrics import summarize
+
+
+def boundary_faces(mask, grid):
+    """Return exterior voxel quads in physical XYZ; never clean or filter masks."""
+    mask = np.asarray(mask, dtype=bool)
+    edges = [np.linspace(lo, hi, n+1) for (lo, hi), n in zip(grid["bounds"], mask.shape)]
+    result = []
+    corners = np.asarray([[0, 0], [1, 0], [1, 1], [0, 1]])
+    for axis in range(3):
+        other = [k for k in range(3) if k != axis]
+        for direction in (-1, 1):
+            neighbour = np.roll(mask, -direction, axis=axis)
+            boundary = [slice(None)]*3
+            boundary[axis] = -1 if direction == 1 else 0
+            neighbour[tuple(boundary)] = False
+            indices = np.argwhere(mask & ~neighbour)
+            vertices = np.repeat(indices[:, None, :], 4, axis=1)
+            vertices[:, :, axis] += int(direction == 1)
+            vertices[:, :, other[0]] += corners[:, 0]
+            vertices[:, :, other[1]] += corners[:, 1]
+            quads = np.stack([edges[k][vertices[:, :, k]] for k in range(3)], axis=-1)
+            natural_normal = 1 if axis % 2 == 0 else -1
+            if natural_normal != direction:
+                quads = quads[:, ::-1, :]  # outward-facing OBJ normals on every side
+            result.append(quads)
+    return np.concatenate(result) if result else np.empty((0, 4, 3))
+
+
+def add_surface(ax, mask, grid, color, alpha=1.0):
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    faces = boundary_faces(mask, grid)
+    if len(faces):
+        ax.add_collection3d(Poly3DCollection(faces, facecolor=color, edgecolor="none", alpha=alpha))
+
+
+def setup_axes(ax, grid):
+    bounds = grid["bounds"]
+    ax.set(xlim=bounds[0], ylim=bounds[1], zlim=bounds[2], xlabel="X", ylabel="Y", zlabel="Z")
+    ax.set_box_aspect([hi-lo for lo, hi in bounds])
+    ax.view_init(elev=22, azim=-58)
+    ax.tick_params(labelsize=7)
+    radius = (bounds[0][1]-bounds[0][0])/2
+    theta = np.linspace(0, 2*np.pi, 80)
+    for z in (bounds[2][0], 0.8, 1.4, bounds[2][1]):
+        ax.plot(radius*np.cos(theta), radius*np.sin(theta), np.full_like(theta, z),
+                color="gray", alpha=.25, linewidth=.6)
+    for angle in (0, np.pi/2, np.pi, 3*np.pi/2):
+        ax.plot([radius*np.cos(angle)]*2, [radius*np.sin(angle)]*2, bounds[2],
+                color="gray", alpha=.15, linewidth=.5)
+
+
+def export_obj(path, mask, grid):
+    faces = boundary_faces(mask, grid)
+    with Path(path).open("w", encoding="ascii") as f:
+        f.write("# XYZ physical voxel boundary; no smoothing or component removal\n")
+        for vertex in faces.reshape(-1, 3):
+            f.write("v %.8g %.8g %.8g\n" % tuple(vertex))
+        for i in range(len(faces)):
+            start = 4*i+1
+            f.write(f"f {start} {start+1} {start+2} {start+3}\n")
+
+
+def export_vti(path, prediction, target, probability, grid):
+    """VTK cell data: 65 grid points delimit each axis of 64 voxel cells."""
+    shape = grid["shape"]
+    extent = " ".join(f"0 {n}" for n in shape)
+    origin = " ".join(str(b[0]) for b in grid["bounds"])
+    spacing = " ".join(str(v) for v in grid["spacing"])
+    arrays = []
+    for name, array, vtk_type, dtype in (("prediction", prediction, "UInt8", "u1"),
+                                         ("ground_truth", target, "UInt8", "u1"),
+                                         ("foreground_probability", probability, "Float32", "<f4")):
+        payload = np.asarray(array, dtype=dtype).tobytes(order="F")  # VTK X varies fastest
+        encoded = base64.b64encode(struct.pack("<I", len(payload))+payload).decode("ascii")
+        arrays.append(f'<DataArray type="{vtk_type}" Name="{name}" format="binary">{encoded}</DataArray>')
+    xml = ('<?xml version="1.0"?>\n<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt32">'
+           f'<ImageData WholeExtent="{extent}" Origin="{origin}" Spacing="{spacing}">'
+           f'<Piece Extent="{extent}"><PointData/><CellData Scalars="prediction">'
+           + "".join(arrays) + '</CellData></Piece></ImageData></VTKFile>')
+    Path(path).write_text(xml, encoding="ascii")
+
+
+def representative_samples(root, predictions):
+    with (Path(root)/"manifest.csv").open(newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    chosen = {}
+    for row in rows:
+        if row["split"] == "test" and (predictions/row["sample_id"]/"metrics.json").is_file():
+            # First occurrence by manifest order, never best Dice / visual selection.
+            chosen.setdefault(row["shape"], row["sample_id"])
+    return [(shape, chosen[shape]) for shape in ("cylinder", "square", "triangle", "empty") if shape in chosen]
+
+
+def save_rotation(path, target, prediction, grid, title):
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FuncAnimation, PillowWriter
+    fig = plt.figure(figsize=(8, 6))
+    axes = [fig.add_subplot(1, 2, i+1, projection="3d") for i in range(2)]
+    for ax, mask, color, name in zip(axes, (target, prediction), ("#e6b52f", "#1f91ca"),
+                                     ("Ground truth", "Stage 2 prediction")):
+        add_surface(ax, mask, grid, color)
+        setup_axes(ax, grid)
+        ax.set_title(name)
+    fig.suptitle(title)
+    fig.tight_layout()
+    def update(frame):
+        for ax in axes:
+            ax.view_init(elev=22, azim=-58+frame*10)
+        return []
+    FuncAnimation(fig, update, frames=36, interval=125).save(path, writer=PillowWriter(fps=8), dpi=80)
+    plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--prediction-root", type=Path, required=True)
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    args = parser.parse_args()
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    grid = grid_from_dataset(args.data_root)
+    output = args.output_dir
+    output.mkdir(parents=True, exist_ok=True)
+    all_rows = []
+    for folder in sorted(args.prediction_root.glob("sample_*")):
+        metrics = read_json(folder/"metrics.json")
+        metrics["shape"] = read_json(args.data_root/"test"/folder.name/"metadata.json")["geometry"]["kind"]
+        all_rows.append(metrics)
+        export_vti(folder/"volume_3d.vti", np.load(folder/"prediction_mask.npy"),
+                   np.load(folder/"ground_truth.npy"), np.load(folder/"foreground_probability.npy"), grid)
+        print(f"Exported VTK {folder.name}", flush=True)
+    if not all_rows:
+        raise ValueError("No evaluated test predictions")
+    chosen = representative_samples(args.data_root, args.prediction_root)
+    fig = plt.figure(figsize=(15, 5*len(chosen)))
+    examples = []
+    rotations = []
+    for row, (shape, sid) in enumerate(chosen):
+        folder = args.prediction_root/sid
+        prediction, target = np.load(folder/"prediction_mask.npy"), np.load(folder/"ground_truth.npy")
+        raw = np.load(args.data_root/"test"/sid/"jac_64.npy")
+        metrics = read_json(folder/"metrics.json")
+        peak = float(np.abs(raw).max())
+        threshold = .4*peak
+        for col in range(4):
+            ax = fig.add_subplot(len(chosen), 4, row*4+col+1, projection="3d")
+            if col == 0:
+                if threshold > 0:
+                    add_surface(ax, raw <= -threshold, grid, "#2676bd")
+                    add_surface(ax, raw >= threshold, grid, "#cb3939")
+                name = f"JAC: 40% of sample peak ({peak:.2g})"
+            elif col == 1:
+                add_surface(ax, target, grid, "#e6b52f")
+                name = "Ground truth (FEM)"
+            elif col == 2:
+                add_surface(ax, prediction, grid, "#1f91ca")
+                name = f"Prediction | Dice={metrics['dice']:.3f}"
+            else:
+                add_surface(ax, (prediction == 1) & (target == 1), grid, "#39a65a")
+                add_surface(ax, (prediction == 1) & (target == 0), grid, "#de4e4e")
+                add_surface(ax, (prediction == 0) & (target == 1), grid, "#e6b52f")
+                name = "TP green / FP red / FN gold"
+            setup_axes(ax, grid)
+            ax.set_title(f"{sid} ({shape})\n{name}", fontsize=9)
+        destination = output/sid
+        destination.mkdir(exist_ok=True)
+        export_obj(destination/"prediction.obj", prediction, grid)
+        export_obj(destination/"ground_truth.obj", target, grid)
+        if shape != "empty":
+            rotations.append((destination/"rotation_3d.gif", target, prediction,
+                              f"{sid} / {shape} / Dice={metrics['dice']:.3f}"))
+        examples.append({"sample_id": sid, "shape": shape, "dice": metrics["dice"],
+                         "selection": "first test sample of each shape in manifest order"})
+    fig.suptitle("Held-out test: physical XYZ aspect ratio; argmax masks without postprocessing", fontsize=12)
+    fig.tight_layout(rect=[0, 0, 1, .97])
+    fig.savefig(output/"comparison_3d.png", dpi=130, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output/'comparison_3d.png'}", flush=True)
+    for path, target, prediction, title in rotations:
+        print(f"Rendering rotation: {path.parent.name}", flush=True)
+        save_rotation(path, target, prediction, grid, title)
+    with (args.run_dir/"history.csv").open(newline="", encoding="utf-8") as f:
+        history = list(csv.DictReader(f))
+    epochs = [int(r["epoch"]) for r in history]
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    for split in ("train", "val"):
+        axes[0].plot(epochs, [float(r[split+"_loss"]) for r in history], label=split)
+        axes[1].plot(epochs, [float(r[split+"_dice"]) for r in history], label=split)
+    for ax, name in zip(axes, ("Loss", "Foreground Dice")):
+        ax.set(xlabel="Epoch", ylabel=name); ax.legend(); ax.grid(alpha=.2)
+    fig.tight_layout(); fig.savefig(output/"training_curves.png", dpi=130); plt.close(fig)
+    nonempty = [r for r in all_rows if not r["target_empty"]]
+    empty = [r for r in all_rows if r["target_empty"]]
+    sample_count = len(read_json(args.run_dir/"split_manifest.json"))
+    prediction_info = read_json(next(args.prediction_root.glob("sample_*/prediction_info.json")))
+    prediction_link = Path(os.path.relpath(args.prediction_root, output)).as_posix()
+    report = {"dataset_samples": sample_count, "training_epochs": max(epochs),
+              "checkpoint_epoch": prediction_info["checkpoint_epoch"], "run_kind": prediction_info["run_kind"],
+              "checkpoint": str(args.run_dir/"best.pt"),
+              "checkpoint_selection": "validation macro foreground Dice", "grid": grid,
+              "test_all": summarize(all_rows), "test_nonempty": summarize(nonempty),
+              "test_empty": summarize(empty), "representative_examples": examples,
+              "selection": "first occurrence of each shape; no test metric selection",
+              "postprocessing": None, "all_test_volumes": prediction_link+"/<sample_id>/volume_3d.vti",
+              "archive": "../results_3d.zip"}
+    write_json(output/"report.json", report)
+    lines = ["<!doctype html><meta charset='utf-8'><title>EIT 3D experiment</title>",
+             "<style>body{font:16px system-ui;max-width:1200px;margin:32px auto;padding:16px}img{max-width:100%}table{border-collapse:collapse}td,th{padding:8px;border:1px solid #ccc}</style>",
+             f"<h1>EIT 3D: {sample_count} samples / {max(epochs)} epochs</h1>",
+             f"<p>Test Dice (all): {report['test_all']['dice']:.4f}; nonempty: {report['test_nonempty']['dice']:.4f}. "
+             "Checkpoint selected using validation only. Masks are raw argmax predictions.</p>",
+             "<p>XYZ physical aspect ratio. Position units: model_length_unit. JAC is shown at 40% of each sample's "
+             "own absolute peak. An empty sample can show floating-point residuals at this relative threshold.</p>",
+             "<img src='training_curves.png'><img src='comparison_3d.png'>",
+             f"<p><a href='report.json'>Full metrics</a> / <a href='{prediction_link}/metrics.csv'>Per-sample CSV</a></p>"]
+    lines.append("<p><a href='../results_3d.zip'>Download 3D results bundle</a></p>")
+    for example in examples:
+        sid = example["sample_id"]
+        lines.append(f"<h2>{html.escape(sid)} / {example['shape']} / Dice {example['dice']:.4f}</h2>")
+        if example["shape"] != "empty":
+            lines.append(f"<img src='{sid}/rotation_3d.gif'>")
+        lines.append(f"<p><a href='{sid}/prediction.obj'>Prediction OBJ</a> / "
+                     f"<a href='{sid}/ground_truth.obj'>Ground truth OBJ</a> / "
+                     f"<a href='{prediction_link}/{sid}/volume_3d.vti'>VTK volume</a></p>")
+    (output/"index.html").write_text("\n".join(lines), encoding="utf-8")
+    with zipfile.ZipFile(output.parent/"results_3d.zip", "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path in sorted(output.rglob("*")):
+            if path.is_file():
+                bundle.write(path, "report_3d/"+path.relative_to(output).as_posix())
+        for name in ("history.csv", "config.json", "normalization.json", "split_manifest.json"):
+            bundle.write(args.run_dir/name, name)
+        for name in ("metrics.csv", "summary.json"):
+            bundle.write(args.prediction_root/name, "test_predictions/"+name)
+        for example in examples:
+            sid = example["sample_id"]
+            bundle.write(args.prediction_root/sid/"volume_3d.vti", f"test_predictions/{sid}/volume_3d.vti")
+    print(json.dumps(report, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()
