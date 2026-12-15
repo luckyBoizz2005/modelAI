@@ -1,4 +1,22 @@
+# Dataset
+dataset/
+
+# Python
 __pycache__/
-*.py[cod]
+*.pyc
 .venv/
-stage2/runs/
+venv/
+
+# Model weights
+*.pt
+*.pth
+*.ckpt
+
+# Training outputs
+checkpoints/
+runs/
+outputs/
+logs/
+
+# Environment
+.env
