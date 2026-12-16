@@ -1,5 +1,5 @@
 """Refresh progress.html independently without interrupting the running EIT job."""
-
+"Bảng thông báo progress"
 import argparse
 import csv
 import html

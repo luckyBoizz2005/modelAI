@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from .metrics import segmentation_metrics, summarize
+from .evaluate import segmentation_metrics, summarize
 from .file_io import atomic_output
 
 

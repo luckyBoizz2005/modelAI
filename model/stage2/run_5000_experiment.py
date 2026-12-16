@@ -81,7 +81,7 @@ def run_experiment(eidors_startup):
         if epoch < config["epochs"] and not stopping["stopped"]:
             raise RuntimeError("Training exited before reaching the epoch limit or early stopping")
         status(completed_epochs=epoch, early_stopping=stopping)
-        python_step("test_inference", "-m", "stage2.infer", "--checkpoint", train / "best.pt",
+        python_step("test_inference", "-m", "stage2.evaluate", "infer", "--checkpoint", train / "best.pt",
                     "--data-root", data, "--split", "test", "--device", config["device"], "--output-dir",
                     predictions, "--no-plots", "--resume")
         python_step("export_3d", "-m", "stage2.export_3d", "--data-root", data, "--prediction-root",

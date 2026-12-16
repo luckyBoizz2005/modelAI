@@ -1,5 +1,5 @@
 """Atomic output with bounded retries for temporary Windows file locks."""
-
+"Ghi ket qu vao file csv va json"
 import csv
 import json
 import os

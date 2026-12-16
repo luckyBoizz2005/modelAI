@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .data import grid_from_dataset, read_json, write_json
-from .metrics import summarize
+from .evaluate import summarize
 
 
 def save_comparison(path, raw, probability, prediction, target=None, grid=None):

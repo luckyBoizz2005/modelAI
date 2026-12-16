@@ -1,8 +1,4 @@
-"""Audit saved inference, calibrating thresholds on validation before reading test.
-
-Run after stage2.infer has produced separate validation and test directories.
-Writes JSON/CSV, scientific plots and a local HTML report; does not train a model.
-"""
+"""Run Stage 2 inference and analyze 3D segmentation results."""
 
 import argparse
 import csv
@@ -13,11 +9,182 @@ from pathlib import Path
 
 import numpy as np
 
-from .data import file_hash, grid_from_dataset, read_json, write_json
-from .engine import load_checkpoint
-from .export_3d import save_comparison
-from .file_io import write_csv
-from .metrics import segmentation_metrics, summarize
+
+def segmentation_metrics(prediction, target, grid=None):
+    p, t = np.asarray(prediction), np.asarray(target)
+    def binary(a):
+        if a.dtype.kind in "biu" and a.size:
+            return a.min() >= 0 and a.max() <= 1
+        return np.all((a == 0) | (a == 1))
+
+    if p.ndim != 3 or p.shape != t.shape or not binary(p) or not binary(t):
+        raise ValueError("Metrics expect matching binary XYZ masks")
+    p, t = p.astype(bool), t.astype(bool)
+    npred, ntrue = int(p.sum()), int(t.sum())
+    tp = int(np.count_nonzero(p & t))
+    both_empty = npred == ntrue == 0
+    result = {"dice": 1.0 if both_empty else 2*tp/(npred+ntrue),
+              "iou": 1.0 if both_empty else tp/(npred+ntrue-tp),
+              "precision": tp/npred if npred else (1.0 if both_empty else 0.0),
+              "recall": tp/ntrue if ntrue else (1.0 if both_empty else 0.0),
+              "predicted_voxels": npred, "target_voxels": ntrue,
+              "prediction_empty": npred == 0, "target_empty": ntrue == 0}
+    spacing = np.asarray(grid["spacing"] if grid else (1, 1, 1), dtype=float)
+    unit = grid["coordinate_unit"] if grid else "voxel"
+    result["position_unit"] = unit
+    result["centroid_defined"] = bool(npred and ntrue)
+    pi, ti = np.argwhere(p), np.argwhere(t)
+    for axis, name in enumerate(("x", "y", "z")):
+        delta = float((pi[:, axis].mean()-ti[:, axis].mean())*spacing[axis]) if npred and ntrue else None
+        result[f"centroid_{name}_offset"] = delta
+        result[f"centroid_{name}_error"] = abs(delta) if delta is not None else None
+    result["centroid_distance"] = (float(np.linalg.norm((pi.mean(0)-ti.mean(0))*spacing))
+                                   if npred and ntrue else None)
+    # Empty masks have height 0; centroid remains undefined.
+    ph = float((np.ptp(pi[:, 2])+1)*spacing[2]) if npred else 0.0
+    th = float((np.ptp(ti[:, 2])+1)*spacing[2]) if ntrue else 0.0
+    result.update(predicted_height_z=ph, target_height_z=th,
+                  height_z_offset=ph-th, height_z_error=abs(ph-th))
+    return result
+
+
+def summarize(rows):
+    if not rows:
+        return {"samples": 0}
+    fields = ("dice", "iou", "precision", "recall", "centroid_x_error", "centroid_y_error",
+              "centroid_z_error", "centroid_distance", "height_z_error")
+    result = {"samples": len(rows), "aggregation": "arithmetic_mean_per_sample"}
+    for field in fields:
+        values = [r[field] for r in rows if r.get(field) is not None]
+        result[field] = float(np.mean(values)) if values else None
+        result[field + "_defined_samples"] = len(values)
+    result.update(centroid_undefined_samples=sum(not r["centroid_defined"] for r in rows),
+                  both_empty_samples=sum(r["prediction_empty"] and r["target_empty"] for r in rows),
+                  prediction_empty_samples=sum(r["prediction_empty"] for r in rows),
+                  target_empty_samples=sum(r["target_empty"] for r in rows),
+                  position_unit=rows[0]["position_unit"])
+    return result
+
+
+def run_inference(args):
+    import torch
+
+    from .data import (checked_volume, dataset_records, file_hash, normalize, read_json,
+                       validate_metadata, write_json)
+    from .engine import load_checkpoint, resolve_device
+    from .export_3d import save_comparison
+    from .file_io import write_csv
+    from .model import ResidualUNet3D
+
+    if args.cpu_threads < 1:
+        raise ValueError("cpu_threads must be positive")
+    torch.set_num_threads(args.cpu_threads)
+    checkpoint = load_checkpoint(args.checkpoint)
+    checkpoint_hash = file_hash(args.checkpoint)
+    grid, stats = checkpoint["grid"], checkpoint["normalization"]
+    tank = checkpoint["tank_mask"].numpy().astype(bool)
+    if tank.shape != tuple(grid["shape"]):
+        raise ValueError("Checkpoint tank mask/grid mismatch")
+    contract = checkpoint["data_contract"]
+    input_name, label_name = contract["input_filename"], contract["label_filename"]
+    device = resolve_device(args.device)
+    model = ResidualUNet3D(**checkpoint["model_config"]).to(device)
+    channels_last = checkpoint["train_config"].get("memory_format") == "channels_last_3d"
+    if channels_last:
+        model.to(memory_format=torch.channels_last_3d)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    if args.data_root:
+        records, incoming_grid, incoming_tank, _ = dataset_records(args.data_root, input_name, label_name)
+        if grid != incoming_grid or not np.array_equal(tank, incoming_tank):
+            raise ValueError("Incoming grid/tank differs from checkpoint; resampling must be explicit")
+        paths = [(args.data_root / r["input"], r["sample_id"])
+                 for r in records if args.split == "all" or r["split"] == args.split]
+    elif args.input.is_file():
+        paths = [(args.input, args.input.parent.name)]
+    elif args.input.is_dir():
+        paths = [(p, p.parent.name) for p in sorted(args.input.rglob(input_name))]
+    else:
+        raise FileNotFoundError(args.input)
+    if not paths:
+        raise ValueError("No input samples found")
+    ids = [sid for _, sid in paths]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate sample IDs in inference input")
+    # Refuse to overwrite source data or existing predictions.
+    output = args.output_dir.resolve()
+    if output.exists() and any(output.iterdir()) and not args.resume:
+        raise FileExistsError(f"Inference output directory is not empty: {output}")
+    for path, sid in paths:
+        destination = output / sid
+        if destination.exists() and not args.resume:
+            raise FileExistsError(f"Prediction directory already exists: {destination}")
+        if output == path.parent.resolve() or output.is_relative_to(path.parent.resolve()):
+            raise ValueError("Choose an output directory outside source sample folders")
+    output.mkdir(parents=True, exist_ok=True)
+    rows, samples = [], []
+    with torch.inference_mode():
+        for path, sid in paths:
+            destination = output / sid
+            input_hash = file_hash(path)
+            label_path = path.parent / label_name
+            label_hash = file_hash(label_path) if label_path.is_file() else None
+            if args.resume and (destination / "prediction_info.json").is_file():
+                saved = read_json(destination / "prediction_info.json")
+                complete = (saved.get("checkpoint_sha256") == checkpoint_hash and
+                            saved.get("input_sha256") == input_hash and
+                            saved.get("label_sha256") == label_hash and
+                            (destination / "foreground_probability.npy").is_file() and
+                            (destination / "prediction_mask.npy").is_file() and
+                            (args.no_plots or (destination / "comparison.png").is_file()))
+                if label_hash:
+                    complete = complete and (destination / "metrics.json").is_file() and (destination / "ground_truth.npy").is_file()
+                if complete:
+                    checked_volume(destination / "foreground_probability.npy", grid["shape"])
+                    checked_volume(destination / "prediction_mask.npy", grid["shape"], label=True)
+                    if label_hash:
+                        rows.append(read_json(destination / "metrics.json"))
+                    samples.append({"sample_id": sid, "has_ground_truth": label_hash is not None})
+                    print(f"Resume {sid}", flush=True)
+                    continue
+            metadata_path = path.parent / "metadata.json"
+            if metadata_path.is_file():
+                validate_metadata(read_json(metadata_path), sid)
+            raw = checked_volume(path, grid["shape"])
+            x = torch.from_numpy(normalize(raw, stats, tank))[None].to(device)
+            if channels_last:
+                x = x.contiguous(memory_format=torch.channels_last_3d)
+            logits = model(x)
+            probability = logits.float().softmax(dim=1)[0, 1].cpu().numpy().astype(np.float32)
+            prediction = logits.argmax(dim=1)[0].cpu().numpy().astype(np.uint8)
+            target = checked_volume(label_path, grid["shape"], label=True).astype(np.uint8) if label_path.is_file() else None
+            destination.mkdir(exist_ok=args.resume)
+            np.save(destination / "foreground_probability.npy", probability, allow_pickle=False)
+            np.save(destination / "prediction_mask.npy", prediction, allow_pickle=False)
+            if target is not None:
+                np.save(destination / "ground_truth.npy", target, allow_pickle=False)
+                metrics = {"sample_id": sid, **segmentation_metrics(prediction, target, grid)}
+                rows.append(metrics)
+                write_json(destination / "metrics.json", metrics)
+            if not args.no_plots:
+                save_comparison(destination / "comparison.png", raw, probability, prediction, target, grid)
+            write_json(destination / "prediction_info.json", {
+                "sample_id": sid, "input": str(path.resolve()), "grid": grid,
+                "normalization": stats, "checkpoint": str(args.checkpoint.resolve()),
+                "checkpoint_sha256": checkpoint_hash, "input_sha256": input_hash,
+                "label_sha256": label_hash,
+                "checkpoint_epoch": checkpoint["epoch"], "run_kind": checkpoint["train_config"]["run_kind"],
+                "axes_source": "sample_metadata" if metadata_path.is_file() else "assumed_from_checkpoint_contract",
+                "decision": "argmax(logits, channel)", "postprocessing": None})
+            samples.append({"sample_id": sid, "has_ground_truth": target is not None})
+            print(f"Saved {sid}", flush=True)
+    summary = {**summarize(rows), "inferred_samples": len(paths),
+               "without_ground_truth": len(paths)-len(rows),
+               "checkpoint_run_kind": checkpoint["train_config"]["run_kind"]}
+    write_csv(output / "metrics.csv", rows)
+    write_json(output / "summary.json", summary)
+    write_json(output / "samples.json", samples)
+    print(json.dumps(summary, ensure_ascii=False), flush=True)
 
 
 def read_rows(path):
@@ -32,6 +199,8 @@ def overlap(prediction, target):
 
 
 def load_sample(root, row, data_root, checkpoint_hash):
+    from .data import file_hash, read_json
+
     folder = root / row["sample_id"]
     source = data_root / row["split"] / row["sample_id"]
     info = read_json(folder / "prediction_info.json")
@@ -97,6 +266,9 @@ def surface_metrics(prediction, target, spacing):
 
 def assess(rows, prediction_root, data_root, grid, checkpoint_hash, threshold):
     from scipy.ndimage import generate_binary_structure, label
+
+    from .data import read_json
+
     result, calibrated = [], []
     for row in rows:
         probability, prediction, target = load_sample(prediction_root, row, data_root, checkpoint_hash)
@@ -166,13 +338,12 @@ def plots(output, rows, history, calibration):
     plt.close(fig)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", type=Path, required=True)
-    parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--evaluation-dir", type=Path, required=True,
-                        help="contains val_predictions and test_predictions from fresh inference")
-    args = parser.parse_args()
+def evaluate_saved(args):
+    from .data import file_hash, grid_from_dataset, read_json, write_json
+    from .engine import load_checkpoint
+    from .export_3d import save_comparison
+    from .file_io import write_csv
+
     output = args.evaluation_dir
     output.mkdir(parents=True, exist_ok=True)
     checkpoint_path = args.run_dir / "best.pt"
@@ -297,6 +468,34 @@ giữa hai bề mặt theo cả hai hướng. Các điểm bề mặt là tâm v
 <a href="threshold_selection.json">Ngưỡng và provenance</a> · <a href="../report_3d/index.html">Báo cáo 3D gốc</a></p></html>"""
     (output / "index.html").write_text(document, encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    inference = commands.add_parser("infer", help="predict masks and score samples with ground truth")
+    inference.add_argument("--checkpoint", type=Path, required=True)
+    source = inference.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", "--sample", type=Path, help="one NPY, one sample folder, or a tree of sample folders")
+    source.add_argument("--data-root", type=Path, help="dataset with manifest.csv")
+    inference.add_argument("--split", choices=("train", "val", "test", "all"), default="test")
+    inference.add_argument("--output-dir", type=Path, required=True)
+    inference.add_argument("--device", default="auto")
+    inference.add_argument("--cpu-threads", type=int, default=4)
+    inference.add_argument("--no-plots", action="store_true")
+    inference.add_argument("--resume", action="store_true", help="reuse complete predictions from the same checkpoint/input")
+    inference.set_defaults(run=run_inference)
+
+    analysis = commands.add_parser("analyze", help="calibrate and assess saved validation/test predictions")
+    analysis.add_argument("--data-root", type=Path, required=True)
+    analysis.add_argument("--run-dir", type=Path, required=True)
+    analysis.add_argument("--evaluation-dir", type=Path, required=True,
+                        help="contains val_predictions and test_predictions from fresh inference")
+    analysis.set_defaults(run=evaluate_saved)
+
+    args = parser.parse_args()
+    args.run(args)
 
 
 if __name__ == "__main__":

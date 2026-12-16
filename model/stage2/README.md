@@ -29,13 +29,13 @@ python -B -m stage2.watch_progress --once
 ```powershell
 $d = 'dataset/dataset_eit_2ring16_5000'
 $r = 'stage2/runs/eit_5000_cuda'
-python -B -m stage2.infer --checkpoint "$r/training/best.pt" --data-root $d --split test --device cuda:0 --output-dir "$r/results/test_predictions" --resume
+python -B -m stage2.evaluate infer --checkpoint "$r/training/best.pt" --data-root $d --split test --device cuda:0 --output-dir "$r/results/test_predictions" --resume
 python -B -m stage2.export_3d --data-root $d --prediction-root "$r/results/test_predictions" --run-dir "$r/training" --output-dir "$r/results/report_3d"
 ```
 
-`metrics.py` tính Dice, IoU, precision, recall, sai số tâm và sai số chiều cao Z theo từng mẫu. Kết quả tổng hợp là trung bình theo mẫu. Dice và IoU của hai mặt nạ rỗng đều bằng 1. Khoảng cách tâm chỉ có giá trị khi cả hai mặt nạ chứa vật thể.
+`evaluate.py infer` tính Dice, IoU, precision, recall, sai số tâm và sai số chiều cao Z theo từng mẫu. Kết quả tổng hợp là trung bình theo mẫu. Dice và IoU của hai mặt nạ rỗng đều bằng 1. Khoảng cách tâm chỉ có giá trị khi cả hai mặt nạ chứa vật thể.
 
-`evaluate_reconstruction.py` tính thêm sai số thể tích, khoảng cách bề mặt và HD95. Công cụ dùng dự đoán lưu trong hai thư mục `val_predictions/` và `test_predictions/` thuộc thư mục đánh giá. Ngưỡng xác suất được chọn trên validation trước khi áp dụng lên test. Xem các tham số bằng `python -B -m stage2.evaluate_reconstruction --help`.
+`evaluate.py analyze` tính thêm sai số thể tích, khoảng cách bề mặt và HD95. Công cụ dùng dự đoán lưu trong hai thư mục `val_predictions/` và `test_predictions/` thuộc thư mục đánh giá. Ngưỡng xác suất được chọn trên validation trước khi áp dụng lên test. Xem các tham số bằng `python -B -m stage2.evaluate analyze --help`.
 
 ```powershell
 python -B -m unittest discover -s stage2/tests

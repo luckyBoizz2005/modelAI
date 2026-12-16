@@ -13,7 +13,7 @@ from stage2.data import (EITDataset, checked_volume, dataset_records,
                          fit_normalization, normalize)
 from stage2.engine import (load_checkpoint, random_state, restore_random_state,
                            save_checkpoint, seed_everything, segmentation_loss)
-from stage2.metrics import segmentation_metrics, summarize
+from stage2.evaluate import segmentation_metrics, summarize
 from stage2.model import ResidualUNet3D
 
 

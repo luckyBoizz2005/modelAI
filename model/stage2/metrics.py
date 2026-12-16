@@ -1,5 +1,5 @@
 """Per-sample binary segmentation metrics, including explicit empty cases."""
-
+"Tinh toan cac chi so danh gia"
 import numpy as np
 
 

@@ -1,5 +1,5 @@
 """Strict pairing, existing splits, train-only normalization and physical grid."""
-%Doc data va chuan hoa du lieu
+# Doc data va chuan hoa du lieu
 import csv
 import hashlib
 import json
@@ -53,6 +53,7 @@ def grid_from_dataset(root):
     if radius <= 0 or height <= 0:
         raise ValueError("Invalid physical bounding box")
     bounds = [[-radius, radius], [-radius, radius], [0.0, height]]
+    # Keep the grid source identifier used by existing Stage 2 checkpoints.
     return {"axes": "x,y,z", "shape": shape, "bounds": bounds,
             "spacing": [(hi-lo)/n for (lo, hi), n in zip(bounds, shape)],
             "coordinate_unit": config.get("length_unit", "model_length_unit"),
