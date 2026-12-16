@@ -9,10 +9,11 @@ import torch
 
 from .data import (checked_volume, dataset_records, file_hash, normalize, read_json,
                    validate_metadata, write_json)
-from .engine import load_checkpoint, resolve_device, write_csv
+from .engine import load_checkpoint, resolve_device
+from .export_3d import save_comparison
+from .file_io import write_csv
 from .metrics import segmentation_metrics, summarize
 from .model import ResidualUNet3D
-from .visualization import save_comparison
 
 
 def main():

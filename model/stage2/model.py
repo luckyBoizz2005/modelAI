@@ -1,5 +1,5 @@
 """Small residual 3D U-Net. Spatial dimensions retain the dataset's XYZ order."""
-
+"Dinh nghia residual 3D U-NET"
 import torch
 from torch import nn
 from torch.nn import functional as F

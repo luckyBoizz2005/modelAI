@@ -15,21 +15,14 @@ import numpy as np
 
 from .data import file_hash, grid_from_dataset, read_json, write_json
 from .engine import load_checkpoint
+from .export_3d import save_comparison
+from .file_io import write_csv
 from .metrics import segmentation_metrics, summarize
 
 
 def read_rows(path):
     with Path(path).open(encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
-
-
-def write_rows(path, rows):
-    if not rows:
-        return
-    with Path(path).open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def overlap(prediction, target):
@@ -238,12 +231,11 @@ def main():
                                       "empty_surface": "undefined (null); excluded from surface means",
                                       "aggregation": "arithmetic mean per sample; no voxel accuracy claim"}}
     write_json(output / "audit.json", summary)
-    write_rows(output / "per_sample.csv", rows)
-    write_rows(output / "calibrated_per_sample.csv", calibrated)
-    write_rows(output / "validation_threshold_sweep.csv", calibration["sweep"])
+    write_csv(output / "per_sample.csv", rows)
+    write_csv(output / "calibrated_per_sample.csv", calibrated)
+    write_csv(output / "validation_threshold_sweep.csv", calibration["sweep"])
     history = read_rows(args.run_dir / "history.csv")
     plots(output, rows, history, calibration)
-    from .visualization import save_comparison
     examples = sorted(positive, key=lambda r: r["dice"])[:3]
     for row in examples:
         folder = output / "test_predictions" / row["sample_id"]

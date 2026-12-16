@@ -1,5 +1,5 @@
 """Generate or continue the 5,000-sample CUDA experiment."""
-
+"Điều phối toàn bộ đợt 5.000 mẫu. Gọi MATLAB để sinh dữ liệu và chạy Stage 1 khi cần, kiểm tra dataset, huấn luyện hoặc tiếp tục, rồi dự đoán trên test và xuất báo cáo 3D."
 import argparse
 import json
 import os

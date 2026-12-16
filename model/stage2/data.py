@@ -1,9 +1,10 @@
 """Strict pairing, existing splits, train-only normalization and physical grid."""
-
+%Doc data va chuan hoa du lieu
 import csv
 import hashlib
 import json
 from pathlib import Path
+
 
 import numpy as np
 import torch

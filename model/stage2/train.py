@@ -10,8 +10,8 @@ from torch.utils.data import DataLoader
 
 from .data import EITDataset, dataset_records, file_hash, fit_normalization, read_json, write_json
 from .engine import (EarlyStopping, load_checkpoint, random_state, resolve_device, restore_random_state,
-                     run_epoch, save_checkpoint, seed_everything, write_csv)
-from .file_io import write_json_atomic
+                     run_epoch, save_checkpoint, seed_everything)
+from .file_io import write_csv, write_json_atomic
 from .model import ResidualUNet3D
 
 

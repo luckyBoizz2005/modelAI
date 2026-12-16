@@ -1,5 +1,6 @@
 """Atomic output with bounded retries for temporary Windows file locks."""
 
+import csv
 import json
 import os
 import sys
@@ -35,6 +36,16 @@ def atomic_output(path):
             temporary.unlink(missing_ok=True)
         except OSError:
             pass  # Cleanup must not hide the original write/replace failure.
+
+
+def write_csv(path, rows):
+    if not rows:
+        return
+    with atomic_output(path) as temporary:
+        with temporary.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
 
 
 def write_json_atomic(path, payload, *, best_effort=False):
