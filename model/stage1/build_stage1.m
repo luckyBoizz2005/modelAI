@@ -1,32 +1,94 @@
-function build_stage1()
-% Shared configuration and NPY writer live in the dataset directory.
+function build_stage1(output_root, reference_root)
+% Stage 1: doc 416 gia tri dV va tao anh JAC/GREIT tren luoi XYZ.
+%   build_stage1()                  Tinh lai toan tu cho bo trong eit_config.
+%   build_stage1(output_root)       Tinh lai cho bo du lieu chi dinh.
+%   build_stage1(output_root, reference_root)  Dung toan tu tham chieu da luu.
+% reference_root la thu muc chua model/forward_model.mat va cac file Stage 1.
+
 project_root = fileparts(fileparts(mfilename('fullpath')));
-addpath(fullfile(project_root,'dataset'));
+addpath(fullfile(project_root, 'dataset'));
 settings = eit_config();
-if isempty(which('calc_jacobian'))
-    assert(isfile(settings.eidors_startup),'Set c.eidors_startup in eit_config.m.');
+if nargin < 1 || isempty(output_root)
+    output_root = settings.output_root;
+end
+use_cached_operators = nargin >= 2 && ~isempty(reference_root);
+
+if isempty(which('inv_solve'))
+    assert(isfile(settings.eidors_startup), 'Set c.eidors_startup in eit_config.m.');
     run(settings.eidors_startup);
 end
-required = {'GREIT3D_distribution','mk_GREIT_model','triangulation'};
-for i = 1:numel(required)
-    assert(~isempty(which(required{i})),'Missing function: %s',required{i});
+
+model_dir = fullfile(output_root, 'model');
+s = load(fullfile(model_dir, 'forward_model.mat'));
+config = s.c;
+config.output_root = output_root;
+fields = reconstruction_settings();
+
+% 1. Chon nguon cua toan tu. Ca hai nhanh dung chung vong lap tai tao.
+if use_cached_operators
+    reference_dir = fullfile(reference_root, 'model');
+    [jacobian, greit, mapping] = load_compatible_operators(reference_dir, s, fields);
+else
+    % Khi tinh lai, tham so JAC/GREIT lay tu eit_config.m.
+    % Hinh hoc, giao thuc va luoi XYZ lay tu forward_model.mat cua dataset.
+    for i = 1:numel(fields)
+        name = fields{i};
+        config.(name) = settings.(name);
+    end
+    jacobian = build_jacobian_operator(s, config, model_dir);
+    [greit, mapping] = build_greit_operator(s, config, model_dir);
 end
-root = settings.output_root;
-model_dir = fullfile(root,'model');
-s = load(fullfile(model_dir,'forward_model.mat'));
-fmdl = s.fmdl;
-vh = s.vh;
-c = s.c;
-c.output_root = settings.output_root;
+assert(size(jacobian.R_jac, 2) == 416 && size(greit.imdl.solve_use_matrix.RM, 2) == 416);
+
+% 2. Tai tao tung mau tu dV va ghi ba mang NPY.
+reconstruct_samples(output_root, s, config, jacobian, greit, mapping, use_cached_operators);
+
+if use_cached_operators
+    for name = {'jac_stage1.mat', 'greit_stage1.mat', 'greit_output_mapping.mat'}
+        copyfile(fullfile(reference_dir, name{1}), fullfile(model_dir, name{1}));
+    end
+end
+% Runner dung file nay de nhan biet Stage 1 da ghi xong.
+write_json(fullfile(model_dir, 'stage1_config.json'), config);
+fprintf('Stage 1 complete. Output: %s\n', output_root);
+end
+
+function names = reconstruction_settings()
 names = {'jac_grid_size','jac_correlation_length','jac_prior_std', ...
     'jac_covariance_jitter','jac_lambda','jac_noise_relative', ...
     'jac_noise_floor_fraction','greit_grid_size','greit_downsample', ...
     'greit_target_size','greit_desired_radius','greit_noise_figure','greit_fixed_weight'};
-for i = 1:numel(names)
-    c.(names{i}) = settings.(names{i});
 end
+
+function [jacobian, greit, mapping] = load_compatible_operators(reference_dir, s, fields)
+% Ma tran tai tao phu thuoc vao luoi FEM, thu tu phep do va dien ap nen.
+reference = load(fullfile(reference_dir,'forward_model.mat'));
+assert(isequal(s.fmdl.nodes,reference.fmdl.nodes) && ...
+    isequal(s.fmdl.elems,reference.fmdl.elems) && ...
+    isequal(s.fmdl.stimulation,reference.fmdl.stimulation) && ...
+    isequal(s.fmdl.electrode,reference.fmdl.electrode) && ...
+    isequal(s.vh.meas,reference.vh.meas) && ...
+    isequal(s.x,reference.x) && isequal(s.y,reference.y) && ...
+    isequal(s.z,reference.z) && isequal(s.tank_mask,reference.tank_mask), ...
+    'Cached Stage 1 requires identical forward model/protocol/grid.');
+jacobian = load(fullfile(reference_dir,'jac_stage1.mat'));
+greit = load(fullfile(reference_dir,'greit_stage1.mat'));
+mapping = load(fullfile(reference_dir,'greit_output_mapping.mat'));
+for i = 1:numel(fields)
+    name = fields{i};
+    assert(isequal(s.c.(name), jacobian.c.(name)) && ...
+        isequal(s.c.(name), greit.c.(name)), ...
+        'Cached Stage 1 setting mismatch: %s', name);
+end
+end
+
+function operator = build_jacobian_operator(s, c, model_dir)
+fmdl = s.fmdl;
+vh = s.vh;
 fprintf('Building fixed JAC3D Gaussian-prior reconstruction...\n');
+% Jacobian cho biet dien ap thay doi ra sao khi do dan FEM thay doi.
 Jfine = calc_jacobian(mk_image(fmdl,c.sigma_background));
+% Kiem tra quy uoc dV bang mot nhieu loan do dan nho.
 assert(size(Jfine,1)==416 && size(Jfine,2)==size(fmdl.elems,1));
 [~,probe_element] = max(sum(abs(Jfine),1));
 probe_img = mk_image(fmdl,c.sigma_background);
@@ -39,6 +101,7 @@ fprintf('Jacobian finite-difference relative error: %.4g\n',jacobian_fd_error);
 assert(jacobian_fd_error<0.05,'Jacobian/voltage convention mismatch.');
 [C,active,jx,jy,jz,coords] = coarse_mapping(s.elem_centres,c);
 J = full(Jfine*C);
+% Prior Gaussian lien ket do dan giua cac o gan nhau.
 scaled_coords = bsxfun(@rdivide,coords,c.jac_correlation_length);
 d2 = bsxfun(@plus,sum(scaled_coords.^2,2),sum(scaled_coords.^2,2)') ...
     - 2*(scaled_coords*scaled_coords');
@@ -52,13 +115,20 @@ A = J*B + c.jac_lambda^2*diag(noise_std.^2);
 A = (A+A')/2;
 stabilizer = max(1e-12*trace(A)/size(A,1),eps);
 A = A+stabilizer*eye(size(A));
+% Giai he tuyen tinh bang Cholesky de tao R_jac.
 H = chol(A,'lower');
 R_jac = (H'\(H\B'))';
 assert(all(isfinite(R_jac(:))));
 save(fullfile(model_dir,'jac_stage1.mat'),'R_jac','active','jx','jy','jz', ...
     'coords','c','noise_std','stabilizer','-v7.3');
-clear Jfine J Gamma d2 A B H scaled_coords C;
+operator = struct('R_jac', R_jac, 'active', active, 'jx', jx, 'jy', jy, 'jz', jz);
+end
+
+function [operator, mapping] = build_greit_operator(s, c, model_dir)
+fmdl = s.fmdl;
+vh = s.vh;
 fprintf('Building fixed GREIT3D model...\n');
+% Phan bo muc tieu GREIT tren nhieu lop Z.
 vopt.xvec = linspace(-c.radius,c.radius,c.greit_grid_size(1)+1);
 vopt.yvec = linspace(-c.radius,c.radius,c.greit_grid_size(2)+1);
 vopt.zvec = linspace(0,c.height,c.greit_grid_size(3)+1);
@@ -69,6 +139,7 @@ vopt.prune_model = true;
 [imdl,distr] = GREIT3D_distribution(fmdl,vopt);
 assert(size(distr,1)==3 && size(distr,2)>1);
 assert(max(distr(3,:))-min(distr(3,:)) > 0.2,'GREIT targets must span multiple z layers.');
+% Tinh bo giai nghich dao cho cac muc tieu.
 gopt.distr = distr;
 gopt.target_size = c.greit_target_size;
 gopt.noise_figure = c.greit_noise_figure;
@@ -77,6 +148,7 @@ imdl = mk_GREIT_model(imdl,c.greit_desired_radius,c.greit_fixed_weight,gopt);
 imdl.inv_solve.calc_solution_error = 0;
 assert(size(imdl.solve_use_matrix.RM,2)==416);
 save(fullfile(model_dir,'greit_stage1.mat'),'imdl','distr','c','-v7.3');
+% Moi tam voxel XYZ lay gia tri tu phan tu GREIT chua no.
 probe = inv_solve(imdl,vh.meas,vh.meas);
 rmdl = probe.fwd_model;
 tr = triangulation(double(rmdl.elems),double(rmdl.nodes));
@@ -85,39 +157,75 @@ point_to_element = pointLocation(tr,[xx(:),yy(:),zz(:)]);
 valid = ~isnan(point_to_element) & s.tank_mask(:);
 assert(nnz(valid)>0.9*nnz(s.tank_mask),'GREIT output grid does not cover the tank.');
 save(fullfile(model_dir,'greit_output_mapping.mat'),'point_to_element','valid','-v7.3');
-t = readtable(fullfile(root,'manifest.csv'),'TextType','string');
-for i = 1:height(t)
-    folder = fullfile(root,char(t.split(i)),char(t.sample_id(i)));
-    m = load(fullfile(folder,'measurements.mat'));
-    xj = R_jac*double(m.dV);
-    box = zeros(c.jac_grid_size);
-    box(active) = xj;
-    interp = griddedInterpolant({jx,jy,jz},box,'linear','nearest');
-    jac = interp(xx,yy,zz);
-    jac(~s.tank_mask) = 0;
-    rimg = inv_solve(imdl,vh.meas,vh.meas+double(m.dV));
-    data = double(rimg.elem_data(:));
-    if numel(data) ~= size(rmdl.elems,1)
-        assert(isfield(rmdl,'coarse2fine') && size(rmdl.coarse2fine,2)==numel(data), ...
-            'Unsupported GREIT output parametrization.');
-        data = rmdl.coarse2fine*data;
-    end
-    assert(numel(data)==size(rmdl.elems,1));
-    greit = zeros(c.grid_size);
-    greit(valid) = data(point_to_element(valid));
-    assert(all(isfinite(jac(:))) && all(isfinite(greit(:))));
-    write_npy_eit(fullfile(folder,'jac_64.npy'),single(jac));
-    write_npy_eit(fullfile(folder,'greit_64.npy'),single(greit));
-    input = cat(1,reshape(single(jac),[1,c.grid_size]), ...
-        reshape(single(greit),[1,c.grid_size]));
-    write_npy_eit(fullfile(folder,'input_2ch.npy'),input);
-    fprintf('Stage 1: %s/%s\n',char(t.split(i)),char(t.sample_id(i)));
+operator = struct('imdl', imdl);
+mapping = struct('point_to_element', point_to_element, 'valid', valid);
 end
-fid = fopen(fullfile(model_dir,'stage1_config.json'),'w');
-assert(fid>=0);
+
+function reconstruct_samples(root, s, c, jacobian, greit, mapping, use_cached_operators)
+samples = readtable(fullfile(root, 'manifest.csv'), 'TextType', 'string');
+[xx, yy, zz] = ndgrid(s.x, s.y, s.z);
+voltage_reference = s.vh.meas;
+write_marker = isfield(s.c, 'require_completion_marker') && s.c.require_completion_marker;
+output_names = {'jac_64.npy', 'greit_64.npy', 'input_2ch.npy'};
+if write_marker
+    output_names{end+1} = 'stage1_complete.json';
+end
+
+for i = 1:height(samples)
+    split = char(samples.split(i));
+    sample_id = char(samples.sample_id(i));
+    folder = fullfile(root, split, sample_id);
+    % Nhánh cached tiếp tục từ mẫu còn thiếu. Nhánh tính lại dựng mọi mẫu.
+    if use_cached_operators && all(cellfun(@(name) isfile(fullfile(folder, name)), output_names))
+        fprintf('Resume Stage 1: %s/%s\n', split, sample_id);
+        continue;
+    end
+
+    measurements = load(fullfile(folder, 'measurements.mat'), 'dV');
+    dV = double(measurements.dV);
+
+    % JAC: nhan voi R_jac, dien luoi tho, noi suy ve XYZ va xoa ngoai be.
+    coarse_volume = zeros(c.jac_grid_size);
+    coarse_volume(jacobian.active) = jacobian.R_jac * dV;
+    interpolate = griddedInterpolant({jacobian.jx, jacobian.jy, jacobian.jz}, ...
+        coarse_volume, 'linear', 'nearest');
+    jac_volume = interpolate(xx, yy, zz);
+    jac_volume(~s.tank_mask) = 0;
+
+    % GREIT: giai tu dien ap nen va dien ap mau, roi gan phan tu vao voxel.
+    reconstruction = inv_solve(greit.imdl, voltage_reference, voltage_reference + dV);
+    element_values = double(reconstruction.elem_data(:));
+    greit_mesh = reconstruction.fwd_model;
+    if numel(element_values) ~= size(greit_mesh.elems, 1)
+        assert(isfield(greit_mesh, 'coarse2fine') && ...
+            size(greit_mesh.coarse2fine, 2) == numel(element_values), ...
+            'Unsupported GREIT output parametrization.');
+        element_values = greit_mesh.coarse2fine * element_values;
+    end
+    assert(numel(element_values) == size(greit_mesh.elems, 1));
+    greit_volume = zeros(c.grid_size);
+    greit_volume(mapping.valid) = element_values(mapping.point_to_element(mapping.valid));
+    assert(all(isfinite(jac_volume(:))) && all(isfinite(greit_volume(:))));
+
+    % Dau ra hai kenh theo thu tu JAC, GREIT. Stage 2 mac dinh doc JAC.
+    write_npy_eit(fullfile(folder, 'jac_64.npy'), single(jac_volume));
+    write_npy_eit(fullfile(folder, 'greit_64.npy'), single(greit_volume));
+    input = cat(1, reshape(single(jac_volume), [1, c.grid_size]), ...
+        reshape(single(greit_volume), [1, c.grid_size]));
+    write_npy_eit(fullfile(folder, 'input_2ch.npy'), input);
+    if write_marker
+        write_json(fullfile(folder, 'stage1_complete.json'), ...
+            struct('sample_id', sample_id, 'complete', true));
+    end
+    fprintf('Stage 1: %d/%d %s/%s\n', i, height(samples), split, sample_id);
+end
+end
+
+function write_json(path, data)
+fid = fopen(path, 'w');
+assert(fid >= 0, 'Cannot write %s', path);
 closer = onCleanup(@() fclose(fid));
-fprintf(fid,'%s',jsonencode(c));
-fprintf('Done. input_2ch.npy shape = [2,64,64,64], channel order = JAC,GREIT.\n');
+fprintf(fid, '%s', jsonencode(data));
 end
 
 function [C,active,x,y,z,coords] = coarse_mapping(points,c)
@@ -133,6 +241,7 @@ iy = min(max(floor((points(:,2)+c.radius)/(2*c.radius)*sz(2))+1,1),sz(2));
 iz = min(max(floor(points(:,3)/c.height*sz(3))+1,1),sz(3));
 full_id = sub2ind(sz,ix,iy,iz);
 [active,~,col] = unique(full_id);
+% Moi hang gan mot phan tu FEM vao dung mot o JAC.
 C = sparse((1:size(points,1))',col,ones(size(col)),size(points,1),numel(active));
 assert(all(full(sum(C,2))==1));
 [xx,yy,zz] = ndgrid(x,y,z);

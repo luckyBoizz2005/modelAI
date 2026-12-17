@@ -1,5 +1,5 @@
 """Per-sample binary segmentation metrics, including explicit empty cases."""
-
+"Tinh toan cac chi so danh gia"
 import numpy as np
 
 
@@ -45,12 +45,17 @@ def summarize(rows):
     if not rows:
         return {"samples": 0}
     fields = ("dice", "iou", "precision", "recall", "centroid_x_error", "centroid_y_error",
-              "centroid_z_error", "centroid_distance", "height_z_error")
+              "centroid_z_error", "centroid_distance")
     result = {"samples": len(rows), "aggregation": "arithmetic_mean_per_sample"}
     for field in fields:
         values = [r[field] for r in rows if r.get(field) is not None]
         result[field] = float(np.mean(values)) if values else None
         result[field + "_defined_samples"] = len(values)
+    height_errors = [r["height_z_error"] for r in rows if r.get("height_z_error") is not None]
+    height_mae = float(np.mean(height_errors)) if height_errors else None
+    height_rmse = float(np.sqrt(np.mean(np.square(height_errors)))) if height_errors else None
+    result.update(height_z_error=height_mae, height_z_error_defined_samples=len(height_errors),
+                  height_z_mae=height_mae, height_z_rmse=height_rmse)
     result.update(centroid_undefined_samples=sum(not r["centroid_defined"] for r in rows),
                   both_empty_samples=sum(r["prediction_empty"] and r["target_empty"] for r in rows),
                   prediction_empty_samples=sum(r["prediction_empty"] for r in rows),

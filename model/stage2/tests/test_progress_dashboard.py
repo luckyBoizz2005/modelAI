@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stage2.progress_dashboard import render_dashboard, write_dashboard
+from stage2.watch_progress import render_dashboard, write_dashboard
 
 
 class DashboardTests(unittest.TestCase):

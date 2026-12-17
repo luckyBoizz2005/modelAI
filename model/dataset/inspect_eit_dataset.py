@@ -1,0 +1,302 @@
+"""Kiểm tra dataset EIT và xuất ảnh xem trước khi cần.
+
+--preview xuất lát cắt 2D. --preview-3d xuất bề mặt voxel 3D.
+--fraction chỉnh ngưỡng hiển thị 3D. Giá trị mặc định 0.4 tương ứng 40%.
+"""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+
+import numpy as np
+
+
+def ideal_geometry(config, geometry):
+    axes = []
+    bounds = [(-config['radius'], config['radius']), (-config['radius'], config['radius']), (0, config['height'])]
+    for (lo, hi), n in zip(bounds, config['grid_size']):
+        e = np.linspace(lo, hi, n + 1)
+        axes.append((e[:-1] + e[1:])/2)
+    x, y, z = np.meshgrid(*axes, indexing='ij')
+    g = geometry
+    if g['kind'] == 'empty':
+        return np.zeros(tuple(config['grid_size']), dtype=bool)
+    dx, dy = x - g['centre'][0], y - g['centre'][1]
+    u = np.cos(g['angle'])*dx + np.sin(g['angle'])*dy
+    v = -np.sin(g['angle'])*dx + np.cos(g['angle'])*dy
+    if g['kind'] == 'cylinder':
+        xy = u*u + v*v <= g['radius']**2
+    elif g['kind'] == 'square':
+        xy = (np.abs(u) <= g['side']/2) & (np.abs(v) <= g['side']/2)
+    elif g['kind'] == 'triangle':
+        a = np.arange(3)*2*np.pi/3
+        vertices = g['side']/np.sqrt(3)*np.stack([np.cos(a), np.sin(a)], axis=1)
+        xy = np.ones(x.shape, dtype=bool)
+        for i in range(3):
+            start, end = vertices[i], vertices[(i+1) % 3]
+            cross = (end[0]-start[0])*(v-start[1]) - (end[1]-start[1])*(u-start[0])
+            xy &= cross >= -1e-14
+    else:
+        raise ValueError(f'Unknown shape: {g["kind"]}')
+    return xy & (np.abs(z-g['centre'][2]) <= g['height']/2)
+
+
+def inspect(root, require_stage1=False, preview=False, *, preview_3d=False, fraction=0.4):
+    root = Path(root)
+    config = json.loads((root / 'model/config.json').read_text())
+    size = tuple(config['grid_size'])
+    reference = np.loadtxt(root / 'model/reference_voltage.csv', delimiter=',', ndmin=2)
+    assert reference.shape == (416, 1) and np.isfinite(reference).all()
+    reference = reference[:, 0]
+    tank = np.load(root / 'model/tank_mask.npy').astype(bool)
+    assert reference.shape == (416,)
+    assert tank.shape == size
+    with (root / 'model/measurement_protocol.csv').open(newline='') as f:
+        protocol = list(csv.DictReader(f))
+    assert len(protocol) == 416
+    centres = np.loadtxt(root / 'model/electrode_centres_xyz.csv', delimiter=',')
+    angles = np.tile(np.arange(16)*2*np.pi/16, 2)
+    expected = np.column_stack([config['radius']*np.sin(angles),
+                                config['radius']*np.cos(angles),
+                                np.repeat(config['ring_z'], 16)])
+    assert centres.shape == (32, 3) and np.max(np.abs(centres-expected)) < 0.03
+    for i, p in enumerate(protocol):
+        assert int(p['index']) == i + 1
+        ring = int(p['ring'])
+        assert ring == 1 + i // 208
+        electrodes = [int(p[k]) for k in ('inject_plus', 'inject_minus', 'measure_plus', 'measure_minus')]
+        assert all(16 * (ring - 1) < e <= 16 * ring for e in electrodes)
+        assert set(electrodes[:2]).isdisjoint(electrodes[2:])
+        assert (electrodes[0]-electrodes[1]) % 16 in (1, 15)
+        assert (electrodes[2]-electrodes[3]) % 16 in (1, 15)
+        assert int(p['stimulation']) == 1 + i // 13
+    for start in range(0, 416, 13):
+        block = protocol[start:start+13]
+        assert len({(p['inject_plus'], p['inject_minus']) for p in block}) == 1
+        assert len({(p['measure_plus'], p['measure_minus']) for p in block}) == 13
+        ring, stimulation = divmod(start // 13, 16)
+        minus, plus = stimulation + 1, (stimulation + 1) % 16 + 1
+        expected_pairs = [(a, a % 16 + 1) for a in range(1, 17)
+                          if {a, a % 16 + 1}.isdisjoint({minus, plus})]
+        for p, (a, b) in zip(block, expected_pairs):
+            actual = tuple(int(p[k]) for k in
+                           ('inject_plus', 'inject_minus', 'measure_plus', 'measure_minus'))
+            assert actual == tuple(e + ring*16 for e in (plus, minus, a, b))
+    with (root / 'manifest.csv').open(newline='') as f:
+        rows = list(csv.DictReader(f))
+    seen = set()
+    summary = {}
+    examples = {}
+    for r in rows:
+        sid = r['sample_id']
+        assert sid not in seen, f'Duplicate sample id: {sid}'
+        seen.add(sid)
+        p = root / r['split'] / sid
+        meta = json.loads((p / 'metadata.json').read_text())
+        dv = np.loadtxt(p / 'voltages_416.csv', delimiter=',', ndmin=2)
+        clean = np.loadtxt(p / 'voltages_clean_416.csv', delimiter=',', ndmin=2)
+        assert dv.shape == clean.shape == (416, 1)
+        dv, clean = dv[:, 0], clean[:, 0]
+        mask = np.load(p / 'binary_model.npy')
+        ideal = np.load(p / 'ideal_model.npy')
+        assert dv.shape == clean.shape == (416,)
+        assert np.isfinite(dv).all() and np.isfinite(clean).all()
+        assert mask.shape == ideal.shape == size
+        assert mask.dtype == ideal.dtype == np.uint8
+        assert set(np.unique(mask)).issubset({0, 1})
+        assert set(np.unique(ideal)).issubset({0, 1})
+        if config['voltage_noise_relative'] == config['voltage_noise_floor_fraction'] == 0:
+            assert np.array_equal(dv, clean)
+        assert np.array_equal(ideal.astype(bool), ideal_geometry(config, meta['geometry'])), f'XYZ geometry mismatch: {p}'
+        assert not np.any(mask[~tank])
+        assert int(mask.sum()) == int(r['voxels']) == meta['voxels']
+        assert meta['axes'] == 'x,y,z'
+        if meta['geometry']['kind'] == 'empty':
+            assert not mask.any() and not ideal.any()
+            assert np.max(np.abs(clean)) < 1e-9
+        else:
+            assert int(r['fem_elements']) >= config['min_fem_elements']
+            assert mask.sum() >= config['min_voxels']
+            assert np.linalg.norm(clean) > 0
+            g = meta['geometry']
+            assert g['centre'][2] - g['height']/2 >= config['ring_z'][0] + config['ring_margin'] - 1e-12
+            assert g['centre'][2] + g['height']/2 <= config['ring_z'][1] - config['ring_margin'] + 1e-12
+            examples.setdefault(g['kind'], p)
+        files = [p / n for n in ('jac_64.npy', 'greit_64.npy', 'input_2ch.npy')]
+        present = [f.is_file() for f in files]
+        assert all(present) or not any(present), f'Partial Stage 1 output: {p}'
+        if require_stage1:
+            assert all(present), f'Missing Stage 1: {p}'
+        if all(present):
+            j, g, x = [np.load(f) for f in files]
+            assert j.shape == g.shape == size
+            assert x.shape == (2, *size)
+            assert all(a.dtype == np.float32 and np.isfinite(a).all() for a in (j, g, x))
+            assert np.array_equal(x[0], j) and np.array_equal(x[1], g)
+            assert not np.any(j[~tank]) and not np.any(g[~tank])
+            if meta['geometry']['kind'] != 'empty':
+                assert np.ptp(j[tank]) > 0 and np.ptp(g[tank]) > 0
+        summary[r['split']] = summary.get(r['split'], 0) + 1
+    for name, n in zip(config['split_names'], config['split_counts']):
+        assert summary.get(name, 0) == n
+    # Dùng chung mẫu đại diện đã chọn trong khi kiểm tra manifest.
+    if preview:
+        make_preview(root, examples)
+    if preview_3d:
+        make_preview_3d(root, examples, config, tank, fraction)
+    print(json.dumps({'samples': len(rows), 'splits': summary, 'status': 'passed',
+                      'stage1_required': require_stage1}, indent=2))
+
+
+def make_preview(root, examples):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    if not examples:
+        return
+    fig, axes = plt.subplots(len(examples), 4, figsize=(12, 3*len(examples)), squeeze=False)
+    for row, (kind, p) in enumerate(examples.items()):
+        mask = np.load(p / 'binary_model.npy')
+        ideal = np.load(p / 'ideal_model.npy')
+        k = int(np.argmax(mask.sum(axis=(0, 1))))
+        arrays = [ideal, mask]
+        for n in ('jac_64.npy', 'greit_64.npy'):
+            arrays.append(np.load(p / n) if (p / n).exists() else None)
+        for col, (a, title) in enumerate(zip(arrays, ('Ideal geometry', 'FEM label', 'JAC', 'GREIT'))):
+            if a is None:
+                axes[row, col].text(0.5, 0.5, 'Not generated', ha='center', va='center')
+                axes[row, col].set_title(title)
+                axes[row, col].set_axis_off()
+                continue
+            options = {'cmap': 'viridis', 'vmin': 0, 'vmax': 1}
+            if col >= 2:
+                limit = max(float(np.max(np.abs(a[:, :, k]))), 1e-12)
+                options = {'cmap': 'RdBu_r', 'vmin': -limit, 'vmax': limit}
+            im = axes[row, col].imshow(a[:, :, k].T, origin='lower', **options)
+            axes[row, col].set_title(f'{title} (z={k})')
+            axes[row, col].set_xlabel('x index')
+            axes[row, col].set_ylabel('y index')
+            fig.colorbar(im, ax=axes[row, col], fraction=0.046)
+        axes[row, 0].set_ylabel(f'{kind}\ny index')
+    fig.tight_layout()
+    out = root / 'preview.png'
+    fig.savefig(out, dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    print(f'Preview: {out}')
+
+
+def draw_voxel_surface(ax, mask, edges, color, alpha=0.9):
+    """Vẽ các mặt voxel lộ ra ngoài để thấy đường bao của vùng được chọn."""
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    faces = []
+    # So sánh mỗi voxel với láng giềng theo cả hai hướng trên từng trục XYZ.
+    for axis in range(3):
+        other = [d for d in range(3) if d != axis]
+        for direction in (-1, 1):
+            adjacent = np.roll(mask, -direction, axis=axis)
+            boundary = [slice(None)]*3
+            boundary[axis] = -1 if direction == 1 else 0
+            adjacent[tuple(boundary)] = False
+            indices = np.argwhere(mask & ~adjacent)
+            for index in indices:
+                face = []
+                for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    corner = index.copy()
+                    corner[axis] += int(direction == 1)
+                    corner[other[0]] += u
+                    corner[other[1]] += v
+                    face.append([edges[d][corner[d]] for d in range(3)])
+                faces.append(face)
+    if faces:
+        ax.add_collection3d(Poly3DCollection(faces, facecolor=color,
+                                           edgecolor='none', alpha=alpha))
+
+
+def make_preview_3d(root, examples, config, tank, fraction):
+    """Vẽ cùng một mẫu đại diện ở bốn cột hình học, FEM, JAC và GREIT."""
+    if not examples:
+        print('Preview 3D skipped: no samples with objects')
+        return
+
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    # Biên voxel theo tọa độ vật lý để giữ đúng tỷ lệ X, Y và Z.
+    radius, height = config['radius'], config['height']
+    edges = [np.linspace(a, b, n+1) for (a, b), n in zip(
+        [(-radius, radius), (-radius, radius), (0, height)], config['grid_size'])]
+    electrodes = np.loadtxt(root/'model/electrode_centres_xyz.csv', delimiter=',')
+    fig = plt.figure(figsize=(16, 18))
+    report = []
+    theta = np.linspace(0, 2*np.pi, 100)
+    for row, (kind, folder) in enumerate(examples.items()):
+        info = {'shape': kind, 'sample': folder.name, 'thresholds': {}}
+        for col, (name, title) in enumerate(zip(
+                ['ideal_model.npy', 'binary_model.npy', 'jac_64.npy', 'greit_64.npy'],
+                ['Ideal geometry', 'FEM label', 'JAC', 'GREIT'])):
+            ax = fig.add_subplot(len(examples), 4, row*4+col+1, projection='3d')
+            path = folder / name
+            if not path.is_file():
+                ax.text2D(0.5, 0.5, 'Not generated', transform=ax.transAxes, ha='center')
+                ax.set_title(f'{kind}: {title}')
+                ax.set_axis_off()
+                continue
+            data = np.load(path)
+            if col < 2:
+                draw_voxel_surface(ax, data.astype(bool), edges, '#e5a928')
+            else:
+                # Chỉ chọn voxel để vẽ. Ngưỡng = fraction × max(|ảnh|) trong bể.
+                threshold = fraction*float(np.max(np.abs(data[tank])))
+                if threshold > 0:
+                    draw_voxel_surface(ax, (data <= -threshold) & tank, edges, '#2676bd')
+                    draw_voxel_surface(ax, (data >= threshold) & tank, edges, '#cb3939', 0.65)
+                info['thresholds'][title] = threshold
+                title += f'\n|value| >= {threshold:.3g}'
+            for z in [0, *config['ring_z'], height]:
+                ax.plot(radius*np.cos(theta), radius*np.sin(theta), z,
+                        color='gray', alpha=0.35, linewidth=0.7)
+            for angle in np.arange(4)*np.pi/2:
+                ax.plot([radius*np.cos(angle)]*2, [radius*np.sin(angle)]*2,
+                        [0, height], color='gray', alpha=0.25, linewidth=0.6)
+            ax.scatter(*electrodes.T, s=5, color='black', alpha=0.45)
+            ax.set(xlim=(-radius, radius), ylim=(-radius, radius), zlim=(0, height),
+                   xlabel='x', ylabel='y', zlabel='z', title=f'{kind}: {title}')
+            ax.set_box_aspect((2*radius, 2*radius, height))
+            ax.set_xticks([-radius, 0, radius])
+            ax.set_yticks([-radius, 0, radius])
+            ax.set_zticks([0, 0.5, 1, 1.5, height])
+            ax.tick_params(labelsize=8)
+            ax.set_title(f'{kind}: {title}', fontsize=11, pad=12)
+            ax.view_init(elev=22, azim=-58)
+        report.append(info)
+    fig.suptitle('EIT 3D preview — true physical aspect ratio\n'
+                 f'Gold: object label | Blue: negative | Red: positive | '
+                 f'Reconstruction display threshold: {fraction:.0%} of each volume max |value|',
+                 fontsize=12)
+    fig.subplots_adjust(left=0.02, right=0.98, bottom=0.03, top=0.92,
+                        wspace=0.08, hspace=0.22)
+    output = root/'preview_3d.png'
+    fig.savefig(output, dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    (root/'preview_3d_settings.json').write_text(json.dumps(
+        {'display_fraction': fraction, 'samples': report,
+         'note': 'Threshold is for visualization only; source arrays are unchanged.'}, indent=2))
+    print(f'Preview 3D: {output}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Validate an EIT dataset and optionally render previews.')
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--require-stage1', action='store_true')
+    parser.add_argument('--preview', action='store_true', help='render 2D slices')
+    parser.add_argument('--preview-3d', action='store_true', help='render 3D voxel surfaces')
+    parser.add_argument('--fraction', type=float, default=0.4,
+                        help='3D display threshold as a fraction of max absolute JAC/GREIT value (default: 0.4)')
+    args = parser.parse_args()
+    if not 0 < args.fraction < 1:
+        parser.error('--fraction must be between 0 and 1')
+    inspect(args.root, args.require_stage1, args.preview,
+            preview_3d=args.preview_3d, fraction=args.fraction)

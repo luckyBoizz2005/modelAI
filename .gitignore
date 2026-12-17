@@ -1,0 +1,22 @@
+# Dataset
+model/dataset/dataset_eit_2ring16_5000
+model/dataset/reference_fem
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Model weights
+*.pt
+*.pth
+*.ckpt
+
+# Training outputs
+checkpoints/
+runs/
+outputs/
+logs/
+
+# Environment
+.env

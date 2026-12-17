@@ -1,6 +1,5 @@
 """Loss, epoch execution, portable checkpoints and reproducible random state."""
 
-import csv
 import math
 import random
 import time
@@ -10,7 +9,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from .metrics import segmentation_metrics, summarize
+from .evaluate import segmentation_metrics, summarize
 from .file_io import atomic_output
 
 
@@ -148,13 +147,3 @@ def load_checkpoint(path):
     if checkpoint.get("format_version") != 1:
         raise ValueError("Unsupported Stage 2 checkpoint format")
     return checkpoint
-
-
-def write_csv(path, rows):
-    if not rows:
-        return
-    with atomic_output(path) as temporary:
-        with temporary.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-            writer.writeheader()
-            writer.writerows(rows)

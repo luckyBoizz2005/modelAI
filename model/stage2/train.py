@@ -10,14 +10,14 @@ from torch.utils.data import DataLoader
 
 from .data import EITDataset, dataset_records, file_hash, fit_normalization, read_json, write_json
 from .engine import (EarlyStopping, load_checkpoint, random_state, resolve_device, restore_random_state,
-                     run_epoch, save_checkpoint, seed_everything, write_csv)
-from .file_io import write_json_atomic
+                     run_epoch, save_checkpoint, seed_everything)
+from .file_io import write_csv, write_json_atomic
 from .model import ResidualUNet3D
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--config", type=Path, default=Path(__file__).with_name("config.json"))
+    p.add_argument("--config", type=Path, default=Path(__file__).with_name("config_5000_cuda_50epochs.json"))
     p.add_argument("--data-root", type=Path)
     p.add_argument("--output-dir", type=Path)
     source = p.add_mutually_exclusive_group()

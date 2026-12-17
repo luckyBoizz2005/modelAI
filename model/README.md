@@ -13,6 +13,26 @@ Dự án mô phỏng điện áp bằng FEM, tái tạo ảnh JAC/GREIT và phâ
 
 Bộ dữ liệu hiện tại nằm tại `dataset/dataset_eit_2ring16_5000/`. Manifest cố định 4.000 train, 500 validation và 500 test. `dataset/reference_fem/` chứa bốn tệp MAT dùng để tái tạo bộ này.
 
+`dataset/generate_5000.m` chứa cả phần thiết lập lần chạy và hàm sinh dữ liệu thô. Sửa `dataset/eit_config.m` để đổi mặc định. Để thử cấu hình riêng, chạy từ `model/` trong MATLAB và chọn một thư mục đầu ra mới.
+
+```matlab
+addpath('dataset');
+c = eit_config();
+c.output_root = fullfile(pwd, 'dataset', 'dataset_eit_thu');
+c.split_counts = [8, 1, 1];
+generate_5000([], c);
+```
+
+Nếu đổi hình học, điện cực hoặc lưới, đặt `c.reference_model = []` để sinh FEM và dữ liệu thô mới, rồi gọi `build_stage1(c.output_root)` để tính lại toán tử và tái tạo ảnh.
+
+Kiểm tra dữ liệu và xuất ảnh xem trước từ thư mục `model/`.
+
+```powershell
+python -B dataset/inspect_eit_dataset.py dataset/dataset_eit_thu --require-stage1 --preview --preview-3d --fraction 0.4
+```
+
+`--preview` xuất `preview.png`. `--preview-3d` xuất `preview_3d.png` và `preview_3d_settings.json`. `--fraction` chỉnh ngưỡng hiển thị JAC/GREIT trong ảnh 3D. Với bộ chỉ có dữ liệu thô, bỏ `--require-stage1` để xem nhãn và hình học.
+
 Từ thư mục `model/`, chạy pipeline bằng lệnh sau. Khi có `last.pt`, pipeline nạp lại checkpoint để tiếp tục.
 
 ```powershell
