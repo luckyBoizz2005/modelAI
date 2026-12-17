@@ -17,7 +17,7 @@ from .model import ResidualUNet3D
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--config", type=Path, default=Path(__file__).with_name("config.json"))
+    p.add_argument("--config", type=Path, default=Path(__file__).with_name("config_5000_cuda_50epochs.json"))
     p.add_argument("--data-root", type=Path)
     p.add_argument("--output-dir", type=Path)
     source = p.add_mutually_exclusive_group()

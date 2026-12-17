@@ -1,5 +1,5 @@
 """Run Stage 2 inference and analyze 3D segmentation results."""
-
+"Xuat file danh gia"
 import argparse
 import csv
 import html
@@ -9,61 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-
-def segmentation_metrics(prediction, target, grid=None):
-    p, t = np.asarray(prediction), np.asarray(target)
-    def binary(a):
-        if a.dtype.kind in "biu" and a.size:
-            return a.min() >= 0 and a.max() <= 1
-        return np.all((a == 0) | (a == 1))
-
-    if p.ndim != 3 or p.shape != t.shape or not binary(p) or not binary(t):
-        raise ValueError("Metrics expect matching binary XYZ masks")
-    p, t = p.astype(bool), t.astype(bool)
-    npred, ntrue = int(p.sum()), int(t.sum())
-    tp = int(np.count_nonzero(p & t))
-    both_empty = npred == ntrue == 0
-    result = {"dice": 1.0 if both_empty else 2*tp/(npred+ntrue),
-              "iou": 1.0 if both_empty else tp/(npred+ntrue-tp),
-              "precision": tp/npred if npred else (1.0 if both_empty else 0.0),
-              "recall": tp/ntrue if ntrue else (1.0 if both_empty else 0.0),
-              "predicted_voxels": npred, "target_voxels": ntrue,
-              "prediction_empty": npred == 0, "target_empty": ntrue == 0}
-    spacing = np.asarray(grid["spacing"] if grid else (1, 1, 1), dtype=float)
-    unit = grid["coordinate_unit"] if grid else "voxel"
-    result["position_unit"] = unit
-    result["centroid_defined"] = bool(npred and ntrue)
-    pi, ti = np.argwhere(p), np.argwhere(t)
-    for axis, name in enumerate(("x", "y", "z")):
-        delta = float((pi[:, axis].mean()-ti[:, axis].mean())*spacing[axis]) if npred and ntrue else None
-        result[f"centroid_{name}_offset"] = delta
-        result[f"centroid_{name}_error"] = abs(delta) if delta is not None else None
-    result["centroid_distance"] = (float(np.linalg.norm((pi.mean(0)-ti.mean(0))*spacing))
-                                   if npred and ntrue else None)
-    # Empty masks have height 0; centroid remains undefined.
-    ph = float((np.ptp(pi[:, 2])+1)*spacing[2]) if npred else 0.0
-    th = float((np.ptp(ti[:, 2])+1)*spacing[2]) if ntrue else 0.0
-    result.update(predicted_height_z=ph, target_height_z=th,
-                  height_z_offset=ph-th, height_z_error=abs(ph-th))
-    return result
-
-
-def summarize(rows):
-    if not rows:
-        return {"samples": 0}
-    fields = ("dice", "iou", "precision", "recall", "centroid_x_error", "centroid_y_error",
-              "centroid_z_error", "centroid_distance", "height_z_error")
-    result = {"samples": len(rows), "aggregation": "arithmetic_mean_per_sample"}
-    for field in fields:
-        values = [r[field] for r in rows if r.get(field) is not None]
-        result[field] = float(np.mean(values)) if values else None
-        result[field + "_defined_samples"] = len(values)
-    result.update(centroid_undefined_samples=sum(not r["centroid_defined"] for r in rows),
-                  both_empty_samples=sum(r["prediction_empty"] and r["target_empty"] for r in rows),
-                  prediction_empty_samples=sum(r["prediction_empty"] for r in rows),
-                  target_empty_samples=sum(r["target_empty"] for r in rows),
-                  position_unit=rows[0]["position_unit"])
-    return result
+from .metrics import segmentation_metrics, summarize
 
 
 def run_inference(args):
@@ -400,6 +346,8 @@ def evaluate_saved(args):
                "metric_definitions": {"surface": "voxel-centre 6-connected boundary; symmetric concatenated distances; physical spacing",
                                       "hausdorff95": "95th percentile of concatenated bidirectional surface distances",
                                       "empty_surface": "undefined (null); excluded from surface means",
+                                      "height_z_mae": "mean absolute Z-height error per sample; empty masks have height zero",
+                                      "height_z_rmse": "root mean square Z-height error per sample; same units as height",
                                       "aggregation": "arithmetic mean per sample; no voxel accuracy claim"}}
     write_json(output / "audit.json", summary)
     write_csv(output / "per_sample.csv", rows)
@@ -449,17 +397,22 @@ Số liệu bên dưới lấy từ lượt inference mới.</p>
 Có {p['dice_below_0_7']}/{p['samples']} mẫu vật thể có Dice dưới 0,7.</p>
 <table><tr><th>Kích thước theo phân vị validation</th><th>Số mẫu</th><th>Dice</th>
 <th>Chênh lệch thể tích trung bình</th></tr>{''.join(size_rows)}</table>
-<p>Sai số tâm trung bình là {p['centroid_distance']:.5f} và sai số chiều cao Z là {p['height_z_error']:.5f}.
+<p>Trên toàn tập test, chiều cao Z có MAE {a['height_z_mae']:.5f} và RMSE {a['height_z_rmse']:.5f}.
+Trên các mẫu có vật thể, MAE là {p['height_z_mae']:.5f}, RMSE là {p['height_z_rmse']:.5f}
+và sai số tâm trung bình là {p['centroid_distance']:.5f}.
 Khoảng cách bề mặt trung bình đạt {surface_distance} và HD95 đạt {hausdorff95}.
 Các khoảng cách dùng đơn vị lưới <code>{grid['coordinate_unit']}</code>.
 Hai chỉ số bề mặt chỉ tính trên các mẫu có cả hai mặt nạ khác rỗng.</p>
 <p>Ngưỡng xác suất <b>{calibration['selected_threshold']:.3f}</b> được chọn trên validation.
 Khi áp dụng lên test, Dice đạt <b>{c['dice']:.4f}</b> ({(c['dice']-a['dice'])*100:+.2f} điểm phần trăm so với argmax)
-và sai số chiều cao Z trung bình đạt {c['height_z_error']:.5f}. Argmax là kết quả chính của lần chạy.</p>
+và chiều cao Z có MAE {c['height_z_mae']:.5f} và RMSE {c['height_z_rmse']:.5f}.
+Argmax là kết quả chính của lần chạy.</p>
 <h2>Các hàm đánh giá</h2>
 <ul><li>Dice = 2TP/(2TP + FP + FN) và IoU = TP/(TP + FP + FN) đo độ chồng lấp của hai mặt nạ.</li>
 <li>Precision = TP/(TP + FP) và Recall = TP/(TP + FN) đo độ đúng và độ bao phủ của vùng vật thể.</li>
 <li>Sai số tâm là khoảng cách Euclid giữa hai tâm. Chênh lệch thể tích là V dự đoán / V FEM − 1.</li>
+<li>MAE chiều cao Z là trung bình sai số tuyệt đối theo mẫu. RMSE là căn bậc hai của trung bình bình phương sai số.
+Mặt nạ rỗng có chiều cao bằng 0.</li>
 <li>Khoảng cách bề mặt trung bình và HD95 lần lượt lấy trung bình và phân vị 95 của các khoảng cách gần nhất
 giữa hai bề mặt theo cả hai hướng. Các điểm bề mặt là tâm voxel có mặt tiếp xúc với nền.</li></ul>
 <h2>Biểu đồ và các ca lỗi cao</h2><img src="diagnostics.png" alt="Learning curves and held-out test diagnostics">

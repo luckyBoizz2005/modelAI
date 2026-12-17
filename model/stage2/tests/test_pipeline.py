@@ -49,7 +49,11 @@ class MetricsTests(unittest.TestCase):
     def test_average_is_per_sample(self):
         t = np.ones((4, 4, 4), dtype=np.uint8)
         good, bad = segmentation_metrics(t, t), segmentation_metrics(np.zeros_like(t), t)
-        self.assertEqual(summarize([good, bad])["dice"], .5)
+        summary = summarize([good, bad])
+        self.assertEqual(summary["dice"], .5)
+        self.assertEqual(summary["height_z_mae"], 2.0)
+        self.assertEqual(summary["height_z_mae"], summary["height_z_error"])
+        self.assertAlmostEqual(summary["height_z_rmse"], np.sqrt(8))
 
 
 class DataTests(unittest.TestCase):

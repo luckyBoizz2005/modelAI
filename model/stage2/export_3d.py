@@ -266,6 +266,10 @@ def main():
              f"<h1>EIT 3D: {sample_count} samples / {max(epochs)} epochs</h1>",
              f"<p>Test Dice (all): {report['test_all']['dice']:.4f}; nonempty: {report['test_nonempty']['dice']:.4f}. "
              "Checkpoint selected using validation only. Masks are raw argmax predictions.</p>",
+             f"<p>Z-height MAE (all): {report['test_all']['height_z_mae']:.5f}. "
+             f"Z-height RMSE (all): {report['test_all']['height_z_rmse']:.5f}. "
+             f"For samples with objects, MAE is {report['test_nonempty']['height_z_mae']:.5f} "
+             f"and RMSE is {report['test_nonempty']['height_z_rmse']:.5f} ({grid['coordinate_unit']}).</p>",
              "<p>XYZ physical aspect ratio. Position units: model_length_unit. JAC is shown at 40% of each sample's "
              "own absolute peak. An empty sample can show floating-point residuals at this relative threshold.</p>",
              "<img src='training_curves.png'><img src='comparison_3d.png'>",
