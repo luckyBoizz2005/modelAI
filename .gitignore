@@ -1,7 +1,6 @@
-model/dataset/
 # Dataset
-dataset/
-
+model/dataset/dataset_eit_2ring16_5000
+model/dataset/reference_fem
 # Python
 __pycache__/
 *.pyc
