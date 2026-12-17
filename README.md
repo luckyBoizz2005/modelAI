@@ -13,10 +13,4 @@ Dự án mô phỏng điện áp bằng FEM, tái tạo ảnh JAC/GREIT và phâ
 
 Bộ dữ liệu hiện tại nằm tại `dataset/dataset_eit_2ring16_5000/`. Manifest cố định 4.000 train, 500 validation và 500 test. `dataset/reference_fem/` chứa bốn tệp MAT dùng để tái tạo bộ này.
 
-Từ thư mục `model/`, chạy pipeline bằng lệnh sau. Khi có `last.pt`, pipeline nạp lại checkpoint để tiếp tục.
-
-```powershell
-python -B -u -m stage2.run_5000_experiment --eidors-startup 'D:/App/MATLAB/eidors/eidors-v3.12-ng/eidors/startup.m'
-```
-
 Xem trạng thái tại `stage2/runs/eit_5000_cuda/status.json` và tiến độ batch tại `training/progress.json` trong cùng run. `test.py` ở gốc là mã motion estimation độc lập với EIT.
