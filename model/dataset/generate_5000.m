@@ -1,7 +1,7 @@
 function generate_5000(eidors_startup_file, c)
-% Mac dinh: tao 5000 mau FEM va anh JAC/GREIT.
+% Tao du lieu FEM va anh JAC/GREIT theo eit_config (ten ham giu tuong thich).
 % Sua eit_config.m de doi mac dinh, hoac truyen struct c cho mot lan chay.
-% c.reference_model = [] tao FEM moi va chi ghi du lieu tho.
+% c.reference_model = [] tao FEM moi; c.build_stage1 dieu khien tai tao.
 
 dataset_dir = fileparts(mfilename('fullpath'));
 project_root = fileparts(dataset_dir);
@@ -36,9 +36,15 @@ eidors_cache('cache_size', 128 * 1024^2);
 % 3. Sinh dien ap, nhan FEM va manifest.
 generate_raw_dataset(c);
 
-% 4. Stage 1 chi dung toan tu da tinh khi co FEM tham chieu tuong thich.
-if isempty(c.reference_model)
-    fprintf('Raw data only. Run build_stage1 to create new reconstruction operators.\n');
+% 4. Stage 1 dung toan tu moi hoac toan tu tham chieu tuong thich.
+if isfield(c,'build_stage1') && ~c.build_stage1
+    return;
+elseif isempty(c.reference_model)
+    if isfield(c,'build_stage1') && c.build_stage1
+        build_stage1(c.output_root);
+    else
+        fprintf('Raw data only. Run build_stage1 to create new reconstruction operators.\n');
+    end
 else
     reference_root = fileparts(fileparts(c.reference_model));
     build_stage1(c.output_root, reference_root);
@@ -66,15 +72,37 @@ if isfolder(c.output_root)
     end
     assert(isequal(string(saved.split_names(:)),string(c.split_names(:))), ...
         'Cannot resume with changed split names.');
+    fields = {'include_inter_ring','size_policy','large_scale_range','test_scales', ...
+        'test_groups_per_shape','stage1_noise_relative_range', ...
+        'stage1_noise_floor_fraction','stage1_noise_seed_offset'};
+    for k = 1:numel(fields)
+        name = fields{k};
+        assert(isfield(saved,name)==isfield(c,name),'Cannot resume with changed setting: %s',name);
+        if isfield(c,name)
+            assert(isequal(saved.(name)(:),c.(name)(:)), ...
+                'Cannot resume with changed setting: %s',name);
+        end
+    end
 end
 assert(numel(c.split_names) == numel(c.split_counts));
 assert(all(c.split_counts >= 1));
 assert(c.object_height_range(2) < diff(c.ring_z) - 2*c.ring_margin);
+if isfield(c,'size_policy') && strcmp(c.size_policy,'large_train_multiscale_test')
+    assert(numel(c.large_scale_range)==2 && all(diff(c.large_scale_range)>=0) && ...
+        c.large_scale_range(1)>0 && c.large_scale_range(2)<=1);
+    assert(all(c.test_scales>0 & c.test_scales<=1) && all(diff(c.test_scales)>0));
+    assert(c.test_groups_per_shape>=1 && c.test_groups_per_shape==floor(c.test_groups_per_shape));
+    assert(c.split_counts(strcmp(c.split_names,'test')) >= 3*c.test_groups_per_shape*numel(c.test_scales), ...
+        'Test split must fit all shape/pose/scale combinations.');
+end
 rng(c.seed, 'twister');
 mkdir(c.output_root);
 model_dir = fullfile(c.output_root, 'model');
 mkdir(model_dir);
 % Tai su dung FEM tham chieu hoac tao luoi FEM moi.
+if resume && isempty(c.reference_model) && isfile(fullfile(model_dir,'forward_model.mat'))
+    c.reference_model = fullfile(model_dir,'forward_model.mat');
+end
 if ~isempty(c.reference_model)
     base = load(c.reference_model);
     fields = {'radius','height','ring_z','grid_size','sigma_background', ...
@@ -86,12 +114,19 @@ if ~isempty(c.reference_model)
             'Reference FEM model differs in %s',name);
     end
     fmdl = base.fmdl; vh = base.vh;
+    [expected_stim,~] = make_eit_protocol(c);
+    assert(numel(fmdl.stimulation)==numel(expected_stim),'Reference protocol mismatch.');
+    for k = 1:numel(expected_stim)
+        assert(isequal(fmdl.stimulation(k).stim_pattern,expected_stim(k).stim_pattern) && ...
+            isequal(fmdl.stimulation(k).meas_pattern,expected_stim(k).meas_pattern), ...
+            'Reference protocol mismatch. Set c.reference_model = [].');
+    end
     elem_centres = base.elem_centres;
     x = base.x; y = base.y; z = base.z;
     voxel_element = base.voxel_element; tank_mask = base.tank_mask;
     protocol = base.protocol;
-    centres = zeros(32,3);
-    for e = 1:32
+    centres = zeros(2*c.n_per_ring,3);
+    for e = 1:2*c.n_per_ring
         centres(e,:) = mean(fmdl.nodes(fmdl.electrode(e).nodes,:),1);
     end
     [xx,yy,zz] = ndgrid(x,y,z);
@@ -106,15 +141,15 @@ else
     fmdl = ng_mk_cyl_models([c.height, c.radius, c.mesh_size], ...
         positions, [c.electrode_radius, 0, c.electrode_mesh_size]);
     assert(size(fmdl.elems, 2) == 4, 'Expected a tetrahedral 3D mesh.');
-    assert(numel(fmdl.electrode) == 32, 'Expected 32 electrodes.');
-    centres = zeros(32, 3);
-    for e = 1:32
+    assert(numel(fmdl.electrode) == 2*c.n_per_ring, 'Unexpected electrode count.');
+    centres = zeros(2*c.n_per_ring, 3);
+    for e = 1:2*c.n_per_ring
         fmdl.electrode(e).z_contact = c.contact_impedance;
         centres(e,:) = mean(fmdl.nodes(fmdl.electrode(e).nodes,:), 1);
     end
-    expected_z = [repmat(c.ring_z(1),16,1); repmat(c.ring_z(2),16,1)];
+    expected_z = [repmat(c.ring_z(1),c.n_per_ring,1); repmat(c.ring_z(2),c.n_per_ring,1)];
     assert(max(abs(centres(:,3)-expected_z)) < 0.03, 'Electrode ring ordering mismatch.');
-    [stim, protocol] = make_protocol(c);
+    [stim, protocol] = make_eit_protocol(c);
     fmdl.stimulation = stim;
     if isfield(fmdl, 'meas_select')
         fmdl = rmfield(fmdl, 'meas_select');
@@ -127,7 +162,7 @@ else
     img_ref = mk_image(fmdl, c.sigma_background);
     %giai dien ap nen
     vh = fwd_solve(img_ref);
-    assert(numel(vh.meas) == 416, 'Expected 416 voltage measurements.');
+    assert(numel(vh.meas) == height(protocol), 'Voltage/protocol count mismatch.');
     assert(all(isfinite(vh.meas)));
     elem_centres = zeros(size(fmdl.elems,1), 3);
     for k = 1:4
@@ -148,6 +183,9 @@ else
     tank_mask = reshape(~isnan(voxel_element),c.grid_size);
 end
 img_ref = mk_image(fmdl,c.sigma_background);
+c.measurement_count = numel(vh.meas);
+voltage_file = sprintf('voltages_%d.csv',c.measurement_count);
+clean_file = sprintf('voltages_clean_%d.csv',c.measurement_count);
 save(fullfile(model_dir,'forward_model.mat'),'fmdl','vh','c', ...
     'elem_centres','x','y','z','voxel_element','tank_mask','protocol','-v7.3');
 writematrix(vh.meas,fullfile(model_dir,'reference_voltage.csv'));
@@ -157,7 +195,7 @@ write_npy_eit(fullfile(model_dir,'tank_mask.npy'),uint8(tank_mask));
 write_json(fullfile(model_dir,'config.json'),c);
 save(fullfile(model_dir,'grid.mat'),'x','y','z','-v7');
 % Giai dien ap, ghi nhan va cap nhat manifest theo tung mau.
-manifest = cell(sum(c.split_counts),6);
+manifest = cell(sum(c.split_counts),9);
 row = 0;
 for s = 1:numel(c.split_names)
     split = c.split_names{s};
@@ -169,24 +207,26 @@ for s = 1:numel(c.split_names)
         sample_id = sprintf('sample_%06d',row);
         folder = fullfile(c.output_root,split,sample_id);
         files = {'metadata.json','measurements.mat','binary_model.npy', ...
-            'ideal_model.npy','voltages_416.csv','voltages_clean_416.csv'};
+            'ideal_model.npy',voltage_file,clean_file};
         if completion_marker
             files{end+1} = 'raw_complete.json';
         end
         if resume && all(cellfun(@(name) isfile(fullfile(folder,name)),files))
             meta = jsondecode(fileread(fullfile(folder,'metadata.json')));
+            if ~isfield(meta,'size_bin')
+                meta.size_bin = 'legacy'; meta.size_scale = 1;
+                meta.group_id = ['sample:',sample_id];
+            end
             assert(meta.seed==sample_seed && strcmp(meta.sample_id,sample_id) && ...
                 strcmp(meta.split,split),'Resume metadata mismatch: %s',folder);
-            manifest(row,:) = {split,sample_id,meta.geometry.kind,meta.fem_elements,meta.voxels,sample_seed};
+            manifest(row,:) = {split,sample_id,meta.geometry.kind,meta.fem_elements,meta.voxels,sample_seed, ...
+                meta.size_bin,meta.size_scale,meta.group_id};
             fprintf('Resume raw: %s/%s\n',split,sample_id);
             continue;
         end
-        shape_id = 1 + mod(n-1,3);
-        if rand < c.empty_probability
-            shape_id = 0;
-        end
-        [g,inside,mask,ideal] = draw_valid_object(shape_id,c,elem_centres, ...
-            points,voxel_element);
+        [g,inside,mask,ideal,size_scale,size_bin,group_id] = draw_eit_object( ...
+            split,n,sample_id,c,elem_centres,points,voxel_element);
+        rng(sample_seed+2000000,'twister'); % Independent per-sample voltage noise.
         img = img_ref;
         img.elem_data(inside) = g.sigma;
         %giai dien ap khi co vat the
@@ -197,144 +237,81 @@ for s = 1:numel(c.split_names)
             c.voltage_noise_floor_fraction*max(abs(vh.meas));
         dV = dV_clean + noise_std.*randn(size(dV_clean));
         vi = vh.meas + dV;
-        assert(numel(dV)==416 && all(isfinite(dV)));
+        assert(numel(dV)==c.measurement_count && all(isfinite(dV)));
         mkdir(folder);
-        writematrix(dV,fullfile(folder,'voltages_416.csv'));
-        writematrix(dV_clean,fullfile(folder,'voltages_clean_416.csv'));
+        writematrix(dV,fullfile(folder,voltage_file));
+        writematrix(dV_clean,fullfile(folder,clean_file));
         write_npy_eit(fullfile(folder,'binary_model.npy'),uint8(mask));
         write_npy_eit(fullfile(folder,'ideal_model.npy'),uint8(ideal));
         meta = struct('sample_id',sample_id,'split',split,'seed',sample_seed, ...
             'geometry',g,'fem_elements',nnz(inside),'voxels',nnz(mask), ...
             'axes','x,y,z','voltage_definition','vi_minus_vh_raw_volts', ...
             'label_definition','FEM piecewise-constant object sampled at voxel centres', ...
-            'noise_std',noise_std,'mesh_shared_with_reconstruction',true);
+            'noise_std',noise_std,'mesh_shared_with_reconstruction',true, ...
+            'size_scale',size_scale,'size_bin',size_bin,'group_id',group_id, ...
+            'measurement_count',c.measurement_count);
         write_json(fullfile(folder,'metadata.json'),meta);
         save(fullfile(folder,'measurements.mat'),'dV','dV_clean','vi','-v7');
         if completion_marker
             write_json(fullfile(folder,'raw_complete.json'), ...
                 struct('sample_id',sample_id,'seed',sample_seed,'complete',true));
         end
-        manifest(row,:) = {split,sample_id,g.kind,nnz(inside),nnz(mask),sample_seed};
+        manifest(row,:) = {split,sample_id,g.kind,nnz(inside),nnz(mask),sample_seed,size_bin,size_scale,group_id};
         fprintf('%s/%s: %-10s FEM=%d voxels=%d\n',split,sample_id, ...
             g.kind,nnz(inside),nnz(mask));
     end
 end
 t = cell2table(manifest,'VariableNames', ...
-    {'split','sample_id','shape','fem_elements','voxels','seed'});
+    {'split','sample_id','shape','fem_elements','voxels','seed','size_bin','size_scale','group_id'});
 writetable(t,fullfile(c.output_root,'manifest.csv'));
 fprintf('Raw dataset complete: %s\n',c.output_root);
 end
-% xacs dinh cacj bom dong va do dien ap
-function [stim,t] = make_protocol(c)
-base = mk_stim_patterns(16,1,'{ad}','{ad}', ...
-    {'no_meas_current','no_rotate_meas','do_redundant'},c.current);
-assert(numel(base)==16);
-stim = repmat(base(1),32,1);
-rows = zeros(416,7);
-p = 0;
-for r = 1:2
-    offset = 16*(r-1);
-    ids = offset+(1:16);
-    for k = 1:16
-        q = k+offset;
-        assert(size(base(k).meas_pattern,1)==13);
-        stim(q) = base(k);
-        stim(q).stim_pattern = sparse(32,1);
-        stim(q).stim_pattern(ids) = base(k).stim_pattern;
-        stim(q).meas_pattern = sparse(13,32);
-        stim(q).meas_pattern(:,ids) = base(k).meas_pattern;
-        ia = find(stim(q).stim_pattern>0);
-        ib = find(stim(q).stim_pattern<0);
-        for j = 1:13
-            ma = find(stim(q).meas_pattern(j,:)>0);
-            mb = find(stim(q).meas_pattern(j,:)<0);
-            assert(numel(ia)==1 && numel(ib)==1 && numel(ma)==1 && numel(mb)==1);
-            assert(~ismember(ma,[ia,ib]) && ~ismember(mb,[ia,ib]));
-            p = p+1;
-            rows(p,:) = [p,r,q,ia,ib,ma,mb];
-        end
-    end
-end
-assert(p==416);
-t = array2table(rows,'VariableNames', ...
-    {'index','ring','stimulation','inject_plus','inject_minus','measure_plus','measure_minus'});
-end
-% sinh hinh dang
-function [g,inside,mask,ideal] = draw_valid_object(shape_id,c,centres,points,voxel_element)
-valid = ~isnan(voxel_element);
-for attempt = 1:c.max_attempts
-    g = struct('kind','empty','centre',[0,0,mean(c.ring_z)], ...
-        'height',0,'radius',0,'side',0,'angle',0,'sigma',c.sigma_background);
-    if shape_id > 0
-        kinds = {'cylinder','square','triangle'};
-        g.kind = kinds{shape_id};
-        g.height = uniform(c.object_height_range);
-        g.sigma = uniform(c.sigma_object_range);
-        g.angle = 2*pi*rand;
-        switch shape_id
-            case 1
-                g.radius = uniform(c.circle_radius_range);
-                bound = g.radius;
-            case 2
-                g.side = uniform(c.square_side_range);
-                bound = g.side/sqrt(2);
-            case 3
-                g.side = uniform(c.triangle_side_range);
-                bound = g.side/sqrt(3);
-        end
-        max_r = c.radius-c.radial_margin-bound;
-        assert(max_r>0);
-        %gioi han vat the nam trong 2 khoang dien cuc
-        r = max_r*sqrt(rand);
-        phi = 2*pi*rand;
-        zmin = c.ring_z(1)+c.ring_margin+g.height/2;
-        zmax = c.ring_z(2)-c.ring_margin-g.height/2;
-        assert(zmin<zmax);
-        g.centre = [r*cos(phi),r*sin(phi),uniform([zmin,zmax])];
-    end
-    %tao ground truth
-    inside = contains_object(centres,g);
-    m = false(size(points,1),1);
-    m(valid) = inside(voxel_element(valid));
-    mask = reshape(m,c.grid_size);
-    ideal = reshape(contains_object(points,g),c.grid_size);
-    if shape_id==0 || (nnz(inside)>=c.min_fem_elements && nnz(mask)>=c.min_voxels)
-        return;
-    end
-end
-error('Could not place a resolved object. Refine mesh or increase object size.');
-end
-%xac dinh hinh dang vat the
-function inside = contains_object(p,g)
-if strcmp(g.kind,'empty')
-    inside = false(size(p,1),1);
-    return;
-end
-dx = p(:,1)-g.centre(1);
-dy = p(:,2)-g.centre(2);
-u = cos(g.angle)*dx + sin(g.angle)*dy;
-v = -sin(g.angle)*dx + cos(g.angle)*dy;
-in_z = abs(p(:,3)-g.centre(3)) <= g.height/2;
-switch g.kind
-    case 'cylinder'
-        in_xy = u.^2+v.^2 <= g.radius^2;
-    case 'square'
-        in_xy = abs(u)<=g.side/2 & abs(v)<=g.side/2;
-    case 'triangle'
-        a = (0:2)'*2*pi/3;
-        vertices = g.side/sqrt(3)*[cos(a),sin(a)];
-        in_xy = inpolygon(u,v,vertices(:,1),vertices(:,2));
-end
-inside = in_xy & in_z;
-end
-
-function a = uniform(bounds)
-a = bounds(1)+(bounds(2)-bounds(1))*rand;
-end
-
 function write_json(filename,value)
 fid = fopen(filename,'w');
 assert(fid>=0,'Cannot write %s',filename);
 closer = onCleanup(@() fclose(fid));
 fprintf(fid,'%s',jsonencode(value));
+end
+
+function [stim,t] = make_eit_protocol(c)
+% Adjacent current injection in each ring, plus optional vertical voltages.
+% Lower ring: 1..N; upper ring: N+1..2N. No voltage uses a drive electrode.
+n = c.n_per_ring;
+assert(n >= 4 && n == floor(n));
+cross_ring = isfield(c,'include_inter_ring') && c.include_inter_ring;
+per_drive = n-3 + cross_ring*(n-2);
+stim = repmat(struct('stimulation','Amp','stim_pattern',[], 'meas_pattern',[]),2*n,1);
+rows = zeros(2*n*per_drive,7);
+p = 0;
+for ring = 1:2
+    offset = n*(ring-1);
+    for k = 1:n
+        q = offset+k;
+        minus = offset+k;
+        plus = offset+mod(k,n)+1;
+        pairs = zeros(0,2);
+        for a = 1:n
+            pair = offset+[a, mod(a,n)+1];
+            if ~any(ismember(pair,[plus,minus]))
+                pairs(end+1,:) = pair; %#ok<AGROW>
+            end
+        end
+        if cross_ring
+            for a = 1:n
+                pair = [a,a+n];
+                if ~any(ismember(pair,[plus,minus]))
+                    pairs(end+1,:) = pair; %#ok<AGROW>
+                end
+            end
+        end
+        assert(size(pairs,1)==per_drive);
+        stim(q).stim_pattern = sparse([plus,minus],[1,1],[c.current,-c.current],2*n,1);
+        stim(q).meas_pattern = sparse([(1:per_drive)';(1:per_drive)'], ...
+            [pairs(:,1);pairs(:,2)],[ones(per_drive,1);-ones(per_drive,1)],per_drive,2*n);
+        rows(p+(1:per_drive),:) = [(p+(1:per_drive))',repmat([ring,q,plus,minus],per_drive,1),pairs];
+        p = p+per_drive;
+    end
+end
+t = array2table(rows,'VariableNames', ...
+    {'index','ring','stimulation','inject_plus','inject_minus','measure_plus','measure_minus'});
 end

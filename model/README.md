@@ -1,42 +1,34 @@
-# EIT 3D
+# EIT 3D — phép đo liên vòng và test nhiều kích thước
 
-Dự án mô phỏng điện áp bằng FEM, tái tạo ảnh JAC/GREIT và phân đoạn vật thể bằng Residual 3D U-Net.
+Pipeline: FEM tạo điện áp → Stage 1 JAC/GREIT → Stage 2 Residual 3D U-Net → đánh giá và xuất 3D.
 
-| Thư mục | Nội dung |
-|---|---|
-| [dataset](dataset/README_VI.md) | Bộ 5.000 mẫu, mô hình FEM tham chiếu và mã tạo dữ liệu |
-| [stage1](stage1/README.md) | Tái tạo JAC/GREIT trên lưới XYZ |
-| [stage2](stage2/README.md) | Huấn luyện CUDA, dự đoán, đánh giá và xuất 3D |
-| `stage2/runs/eit_5000_cuda/` | Đợt chạy hiện tại. Thư mục con gồm `initialization/`, `logs/`, `training/` và `results/` |
-| `stage2/runs/archive/` | Checkpoint, lịch sử và báo cáo các đợt cũ đã lưu |
-| `logs/legacy/` | Log MATLAB và kiểm tra dữ liệu của lần chạy ban đầu |
+Cấu hình hiện tại là [stage2/config_5000_cuda_50epochs.json](stage2/config_5000_cuda_50epochs.json). Giữ tên tệp để tương thích, nhưng nội dung đã chuyển sang **15.000 mẫu**, lưu kết quả mới trong `stage2/runs/eit_interring_15000_cuda/`.
 
-Bộ dữ liệu hiện tại nằm tại `dataset/dataset_eit_2ring16_5000/`. Manifest cố định 4.000 train, 500 validation và 500 test. `dataset/reference_fem/` chứa bốn tệp MAT dùng để tái tạo bộ này.
+- **864 phép đo:** 416 nội vòng + 448 điện áp giữa các điện cực thẳng hàng của hai vòng. Giữ 32 lần bơm dòng liền kề nội vòng; mỗi lần có 13 phép đo nội vòng và 14 liên vòng. Loại điện cực đang bơm dòng khỏi phép đo điện áp.
+- **Train/validation:** 12.000/1.500 mẫu; kích thước tuyến tính bằng 75–100% mức lớn nhất. Giữ xác suất 10% mẫu rỗng làm đối chứng.
+- **Test:** 3 hình dạng × 90 nhóm vị trí × 5 kích thước = 1.350 mẫu vật thể, cộng 150 mẫu rỗng. Mỗi nhóm giữ nguyên tâm, góc xoay và độ dẫn; scale là 40%, 55%, 70%, 85%, 100%. Thể tích lý tưởng thay đổi theo lập phương của scale.
+- **Nhiễu Stage 1:** Gaussian, `sigma = relative*abs(vh) + 0.0001*max(abs(vh))`, với `relative` lấy đều trong [0.001, 0.005] cho từng mẫu ở cả ba split. Tỷ lệ tính theo điện áp nền, không theo dV. Raw mặc định vẫn sạch; JAC/GREIT nhận cùng dV nhiễu, seed cố định.
+- **Learning rate:** epoch 1–15: `3e-4`; 16–30: `1e-4`; 31–40: `3e-5`; 41–50: `1e-5`. Tắt early stopping mặc định để chạy đủ lịch; vẫn chọn `best.pt` bằng Dice validation.
 
-`dataset/generate_5000.m` chứa cả phần thiết lập lần chạy và hàm sinh dữ liệu thô. Sửa `dataset/eit_config.m` để đổi mặc định. Để thử cấu hình riêng, chạy từ `model/` trong MATLAB và chọn một thư mục đầu ra mới.
+Kích thước cực đại theo đơn vị mô hình: chiều cao 0.48, bán kính trụ 0.17, cạnh vuông 0.30, cạnh tam giác đều 0.38. Train/validation lấy cùng scale cho chiều cao và tiết diện. Đổi các giá trị trong JSON khi chạy runner, hoặc `dataset/eit_config.m` khi gọi MATLAB trực tiếp. Runner ưu tiên giá trị JSON.
 
-```matlab
-addpath('dataset');
-c = eit_config();
-c.output_root = fullfile(pwd, 'dataset', 'dataset_eit_thu');
-c.split_counts = [8, 1, 1];
-generate_5000([], c);
-```
-
-Nếu đổi hình học, điện cực hoặc lưới, đặt `c.reference_model = []` để sinh FEM và dữ liệu thô mới, rồi gọi `build_stage1(c.output_root)` để tính lại toán tử và tái tạo ảnh.
-
-Kiểm tra dữ liệu và xuất ảnh xem trước từ thư mục `model/`.
+Từ thư mục `model/`, dùng Python có NumPy, SciPy, Matplotlib, Pillow và PyTorch CUDA; MATLAB cần EIDORS/Netgen đã cài:
 
 ```powershell
-python -B dataset/inspect_eit_dataset.py dataset/dataset_eit_thu --require-stage1 --preview --preview-3d --fraction 0.4
+python -B -u -m stage2.run_5000_experiment --eidors-startup 'D:/duong-dan-eidors/startup.m'
 ```
 
-`--preview` xuất `preview.png`. `--preview-3d` xuất `preview_3d.png` và `preview_3d_settings.json`. `--fraction` chỉnh ngưỡng hiển thị JAC/GREIT trong ảnh 3D. Với bộ chỉ có dữ liệu thô, bỏ `--require-stage1` để xem nhãn và hình học.
+Thay bằng đường dẫn EIDORS thực tế. Runner tạo FEM/toán tử mới, kiểm tra dữ liệu, train từ đầu, dự đoán test rồi xuất 3D. Không tự lấy checkpoint cũ. Có thể dùng `--config` cho cấu hình khác hoặc `--init-checkpoint` để chủ động chuyển trọng số (nhánh này giữ normalization nguồn).
 
-Từ thư mục `model/`, chạy pipeline bằng lệnh sau. Khi có `last.pt`, pipeline nạp lại checkpoint để tiếp tục.
+Dataset mới ở `dataset/dataset_eit_2ring16_interring_15000/`. Riêng các mảng NPY 64³ của 15.000 mẫu chiếm khoảng 71 GB (66 GiB), chưa tính FEM, điện áp, checkpoint và dự đoán. Chưa có benchmark thời gian hay độ chính xác cho cấu hình mới.
+
+Sau huấn luyện, mở `stage2/runs/eit_interring_15000_cuda/results/report_3d/index.html`: JAC, ground truth, prediction, TP/FP/FN, GIF quay theo hình dạng/kích thước, OBJ và VTI. CSV/JSON có Dice/IoU theo từng hình dạng × kích thước. Các scale dưới 75% kiểm tra tổng quát hóa ngoài khoảng train; chưa thể kết luận chúng sẽ tái tạo tốt hơn.
 
 ```powershell
-python -B -u -m stage2.run_5000_experiment --eidors-startup 'D:/App/MATLAB/eidors/eidors-v3.12-ng/eidors/startup.m'
+python -B -m stage2.watch_progress --once
+python -B -m unittest discover -s stage2/tests -v
 ```
 
-Xem trạng thái tại `stage2/runs/eit_5000_cuda/status.json` và tiến độ batch tại `training/progress.json` trong cùng run. `test.py` ở gốc là mã motion estimation độc lập với EIT.
+`dataset/draw_eit_object.m` sinh hình học và nhãn vật thể cho bộ giải FEM. `dataset/inspect_eit_dataset.py` kiểm tra dữ liệu trước khi runner bắt đầu huấn luyện: số mẫu, giao thức đo, định dạng mảng và đầu ra Stage 1.
+
+Xem thêm [Stage 1](stage1/README.md) và [Stage 2](stage2/README.md).

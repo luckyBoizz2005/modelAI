@@ -1,16 +1,9 @@
 # EIT 3D
 
-Dự án mô phỏng điện áp bằng FEM, tái tạo ảnh JAC/GREIT và phân đoạn vật thể bằng Residual 3D U-Net.
+Mô phỏng điện áp FEM, tái tạo JAC/GREIT và phân đoạn vật thể bằng Residual 3D U-Net.
 
-| Thư mục | Nội dung |
-|---|---|
-| [dataset](dataset/README_VI.md) | Bộ 5.000 mẫu, mô hình FEM tham chiếu và mã tạo dữ liệu |
-| [stage1](stage1/README.md) | Tái tạo JAC/GREIT trên lưới XYZ |
-| [stage2](stage2/README.md) | Huấn luyện CUDA, dự đoán, đánh giá và xuất 3D |
-| `stage2/runs/eit_5000_cuda/` | Đợt chạy hiện tại. Thư mục con gồm `initialization/`, `logs/`, `training/` và `results/` |
-| `stage2/runs/archive/` | Checkpoint, lịch sử và báo cáo các đợt cũ đã lưu |
-| `logs/legacy/` | Log MATLAB và kiểm tra dữ liệu của lần chạy ban đầu |
+Cấu hình mới: 864 phép đo nội vòng/liên vòng, 15.000 mẫu, nhiễu ở Stage 1, train/validation ưu tiên vật thể lớn và test theo 5 kích thước cho từng nhóm vật thể.
 
-Bộ dữ liệu hiện tại nằm tại `dataset/dataset_eit_2ring16_5000/`. Manifest cố định 4.000 train, 500 validation và 500 test. `dataset/reference_fem/` chứa bốn tệp MAT dùng để tái tạo bộ này.
+Xem [hướng dẫn chạy và thiết kế thí nghiệm](model/README.md), [Stage 1](model/stage1/README.md), [Stage 2](model/stage2/README.md).
 
-Xem trạng thái tại `stage2/runs/eit_5000_cuda/status.json` và tiến độ batch tại `training/progress.json` trong cùng run. `test.py` ở gốc là mã motion estimation độc lập với EIT.
+Chạy lệnh từ thư mục `model/`. Dữ liệu mới và kết quả nằm trong `model/dataset/dataset_eit_2ring16_interring_15000/` và `model/stage2/runs/eit_interring_15000_cuda/` sau khi chạy pipeline.

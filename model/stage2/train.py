@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,28 @@ from .engine import (EarlyStopping, load_checkpoint, random_state, resolve_devic
                      run_epoch, save_checkpoint, seed_everything)
 from .file_io import write_csv, write_json_atomic
 from .model import ResidualUNet3D
+
+
+def learning_rate_for_epoch(config, epoch):
+    """Epoch-indexed schedule: deterministic on resume, including old checkpoints."""
+    schedule = config.get("learning_rate_schedule")
+    if not schedule:
+        return config["learning_rate"]
+    previous = 0
+    rate = None
+    for entry in schedule:
+        start, value = entry["start_epoch"], entry["learning_rate"]
+        if (isinstance(start, bool) or not isinstance(start, int) or start <= previous
+                or not math.isfinite(value) or value <= 0):
+            raise ValueError("LR schedule requires increasing integer epochs and positive finite rates")
+        if previous == 0 and start != 1:
+            raise ValueError("LR schedule must start at epoch 1")
+        if start <= epoch:
+            rate = value
+        previous = start
+    if schedule[0]["learning_rate"] != config["learning_rate"]:
+        raise ValueError("learning_rate must equal the first scheduled rate")
+    return rate
 
 
 def parse_args():
@@ -78,6 +101,7 @@ def main():
         config.update(run_kind="finetune" if initialization else "baseline",
                       max_train_batches=None, max_val_batches=None)
     stopper = EarlyStopping(config["early_stopping_patience"], config["early_stopping_min_delta"])
+    learning_rate_for_epoch(config, 1)  # Validate before opening an output directory.
     if config["epochs"] < 1 or config["batch_size"] < 1 or config["num_workers"] < 0 or config["cpu_threads"] < 1:
         raise ValueError("epochs, batch_size, cpu_threads must be positive; num_workers >= 0")
     if config["learning_rate"] <= 0 or config["weight_decay"] < 0 or config["grad_clip"] <= 0:
@@ -224,6 +248,8 @@ def main():
         return
     training_status("running", start - 1)
     for epoch in range(start, config["epochs"]+1):
+        for group in optimizer.param_groups:
+            group["lr"] = learning_rate_for_epoch(config, epoch)
         train, _ = run_epoch(model, loaders["train"], device, grid, optimizer, scaler,
                              amp, config["grad_clip"], config["max_train_batches"],
                              progress_callback=lambda v: report_progress("train", v))

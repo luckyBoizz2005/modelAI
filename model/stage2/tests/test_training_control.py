@@ -71,6 +71,9 @@ class TransferTrainingTests(unittest.TestCase):
                       "model": model_config, "input_filename": "jac_64.npy",
                       "label_filename": "binary_model.npy", "batch_size": 2, "epochs": 50,
                       "learning_rate": .0001, "weight_decay": .00001, "grad_clip": 1.0,
+                      "learning_rate_schedule": [{"start_epoch": 1, "learning_rate": .0001},
+                                                 {"start_epoch": 3, "learning_rate": .00005},
+                                                 {"start_epoch": 5, "learning_rate": .00001}],
                       "seed": 42, "amp": False, "device": "cpu", "cpu_threads": 2,
                       "num_workers": 0, "early_stopping_patience": 5}
             config_file = root / "config.json"
@@ -112,6 +115,9 @@ class TransferTrainingTests(unittest.TestCase):
             self.assertEqual(last["normalization"], stats)
             self.assertEqual(last["train_config"]["initialization"]["source_epoch"], 20)
             self.assertEqual(len(last["history"]), 5)
+            self.assertEqual([row["learning_rate"] for row in last["history"]],
+                             [.0001, .0001, .00005, .00005, .00001])
+            self.assertEqual(last["optimizer_state_dict"]["param_groups"][0]["lr"], .00001)
             self.assertEqual(json.loads((output / "training_status.json").read_text())["state"], "early_stopped")
             with patch("sys.argv", ["stage2.train", "--resume", str(output / "last.pt")]), \
                     patch.object(train, "dataset_records", return_value=(records, grid, tank, True)), \

@@ -1,5 +1,6 @@
 # Dataset
 model/dataset/dataset_eit_2ring16_5000
+model/dataset/dataset_eit_2ring16_interring_15000
 model/dataset/reference_fem
 # Python
 __pycache__/

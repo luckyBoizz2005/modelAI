@@ -42,65 +42,95 @@ def ideal_geometry(config, geometry):
     return xy & (np.abs(z-g['centre'][2]) <= g['height']/2)
 
 
+def validate_protocol(protocol, config):
+    n = config['n_per_ring']
+    cross = config.get('include_inter_ring', False)
+    per_drive = n - 3 + (n - 2 if cross else 0)
+    assert len(protocol) == 2*n*per_drive
+    for drive in range(2*n):
+        ring, k = divmod(drive, n)
+        minus, plus = ring*n+k+1, ring*n+(k+1) % n+1
+        pairs = [(ring*n+a, ring*n+a % n+1) for a in range(1, n+1)]
+        if cross:
+            pairs += [(a, a+n) for a in range(1, n+1)]
+        pairs = [pair for pair in pairs if set(pair).isdisjoint({plus, minus})]
+        block = protocol[drive*per_drive:(drive+1)*per_drive]
+        assert len(pairs) == len(block) == per_drive
+        for j, (row, pair) in enumerate(zip(block, pairs)):
+            expected = (drive*per_drive+j+1, ring+1, drive+1, plus, minus, *pair)
+            actual = tuple(int(row[key]) for key in ('index', 'ring', 'stimulation',
+                           'inject_plus', 'inject_minus', 'measure_plus', 'measure_minus'))
+            assert actual == expected, f'Protocol mismatch at row {expected[0]}'
+
+
+def validate_size_metadata(meta, config, families):
+    g, scale = meta['geometry'], meta['size_scale']
+    if g['kind'] == 'empty':
+        assert scale == 0 and meta['size_bin'] == 'empty'
+        return
+    if meta['split'] in ('train', 'val'):
+        lo, hi = config['large_scale_range']
+        assert lo <= scale <= hi and meta['size_bin'] == 'large'
+    else:
+        assert scale in config['test_scales']
+        assert meta['size_bin'] == f'scale_{round(100*scale):03d}'
+        pose = [g['kind'], g['centre'], g['angle'], g['sigma']]
+        family = families.setdefault(meta['group_id'], {'pose': pose, 'scales': []})
+        assert family['pose'] == pose, 'Test size variants must share pose and conductivity'
+        assert scale not in family['scales'], 'Duplicate test family scale'
+        family['scales'].append(scale)
+    assert np.isclose(g['height'], scale*config['object_height_range'][1])
+    field, parameter = {'cylinder': ('circle_radius_range', 'radius'),
+                        'square': ('square_side_range', 'side'),
+                        'triangle': ('triangle_side_range', 'side')}[g['kind']]
+    assert np.isclose(g[parameter], scale*config[field][1])
+
+
 def inspect(root, require_stage1=False, preview=False, *, preview_3d=False, fraction=0.4):
     root = Path(root)
     config = json.loads((root / 'model/config.json').read_text())
     size = tuple(config['grid_size'])
     reference = np.loadtxt(root / 'model/reference_voltage.csv', delimiter=',', ndmin=2)
-    assert reference.shape == (416, 1) and np.isfinite(reference).all()
+    count = int(config.get('measurement_count', 416))
+    assert reference.shape == (count, 1) and np.isfinite(reference).all()
     reference = reference[:, 0]
     tank = np.load(root / 'model/tank_mask.npy').astype(bool)
-    assert reference.shape == (416,)
     assert tank.shape == size
     with (root / 'model/measurement_protocol.csv').open(newline='') as f:
         protocol = list(csv.DictReader(f))
-    assert len(protocol) == 416
+    validate_protocol(protocol, config)
+    assert len(protocol) == count
+    n = config['n_per_ring']
     centres = np.loadtxt(root / 'model/electrode_centres_xyz.csv', delimiter=',')
-    angles = np.tile(np.arange(16)*2*np.pi/16, 2)
+    angles = np.tile(np.arange(n)*2*np.pi/n, 2)
     expected = np.column_stack([config['radius']*np.sin(angles),
                                 config['radius']*np.cos(angles),
-                                np.repeat(config['ring_z'], 16)])
-    assert centres.shape == (32, 3) and np.max(np.abs(centres-expected)) < 0.03
-    for i, p in enumerate(protocol):
-        assert int(p['index']) == i + 1
-        ring = int(p['ring'])
-        assert ring == 1 + i // 208
-        electrodes = [int(p[k]) for k in ('inject_plus', 'inject_minus', 'measure_plus', 'measure_minus')]
-        assert all(16 * (ring - 1) < e <= 16 * ring for e in electrodes)
-        assert set(electrodes[:2]).isdisjoint(electrodes[2:])
-        assert (electrodes[0]-electrodes[1]) % 16 in (1, 15)
-        assert (electrodes[2]-electrodes[3]) % 16 in (1, 15)
-        assert int(p['stimulation']) == 1 + i // 13
-    for start in range(0, 416, 13):
-        block = protocol[start:start+13]
-        assert len({(p['inject_plus'], p['inject_minus']) for p in block}) == 1
-        assert len({(p['measure_plus'], p['measure_minus']) for p in block}) == 13
-        ring, stimulation = divmod(start // 13, 16)
-        minus, plus = stimulation + 1, (stimulation + 1) % 16 + 1
-        expected_pairs = [(a, a % 16 + 1) for a in range(1, 17)
-                          if {a, a % 16 + 1}.isdisjoint({minus, plus})]
-        for p, (a, b) in zip(block, expected_pairs):
-            actual = tuple(int(p[k]) for k in
-                           ('inject_plus', 'inject_minus', 'measure_plus', 'measure_minus'))
-            assert actual == tuple(e + ring*16 for e in (plus, minus, a, b))
+                                np.repeat(config['ring_z'], n)])
+    assert centres.shape == (2*n, 3) and np.max(np.abs(centres-expected)) < 0.03
     with (root / 'manifest.csv').open(newline='') as f:
         rows = list(csv.DictReader(f))
     seen = set()
     summary = {}
     examples = {}
+    size_counts, families = {}, {}
     for r in rows:
         sid = r['sample_id']
         assert sid not in seen, f'Duplicate sample id: {sid}'
         seen.add(sid)
         p = root / r['split'] / sid
         meta = json.loads((p / 'metadata.json').read_text())
-        dv = np.loadtxt(p / 'voltages_416.csv', delimiter=',', ndmin=2)
-        clean = np.loadtxt(p / 'voltages_clean_416.csv', delimiter=',', ndmin=2)
-        assert dv.shape == clean.shape == (416, 1)
+        assert meta['sample_id'] == sid and meta['split'] == r['split']
+        if config.get('size_policy') == 'large_train_multiscale_test':
+            validate_size_metadata(meta, config, families)
+            key = f"{r['split']}/{meta['geometry']['kind']}/{meta['size_bin']}"
+            size_counts[key] = size_counts.get(key, 0) + 1
+        dv = np.loadtxt(p / f'voltages_{count}.csv', delimiter=',', ndmin=2)
+        clean = np.loadtxt(p / f'voltages_clean_{count}.csv', delimiter=',', ndmin=2)
+        assert dv.shape == clean.shape == (count, 1)
         dv, clean = dv[:, 0], clean[:, 0]
         mask = np.load(p / 'binary_model.npy')
         ideal = np.load(p / 'ideal_model.npy')
-        assert dv.shape == clean.shape == (416,)
+        assert dv.shape == clean.shape == (count,)
         assert np.isfinite(dv).all() and np.isfinite(clean).all()
         assert mask.shape == ideal.shape == size
         assert mask.dtype == ideal.dtype == np.uint8
@@ -129,6 +159,13 @@ def inspect(root, require_stage1=False, preview=False, *, preview_3d=False, frac
         if require_stage1:
             assert all(present), f'Missing Stage 1: {p}'
         if all(present):
+            if 'stage1_noise_relative_range' in config:
+                noise = json.loads((p / 'stage1_noise.json').read_text())
+                lo, hi = config['stage1_noise_relative_range']
+                assert lo <= noise['relative'] <= hi
+                assert noise['seed'] == meta['seed'] + config['stage1_noise_seed_offset']
+                assert noise['floor_fraction'] == config['stage1_noise_floor_fraction']
+                assert noise['measurement_count'] == count
             j, g, x = [np.load(f) for f in files]
             assert j.shape == g.shape == size
             assert x.shape == (2, *size)
@@ -140,13 +177,21 @@ def inspect(root, require_stage1=False, preview=False, *, preview_3d=False, frac
         summary[r['split']] = summary.get(r['split'], 0) + 1
     for name, n in zip(config['split_names'], config['split_counts']):
         assert summary.get(name, 0) == n
+    if config.get('size_policy') == 'large_train_multiscale_test':
+        assert len(families) == 3*config['test_groups_per_shape']
+        for family in families.values():
+            assert sorted(family['scales']) == sorted(config['test_scales'])
+        for kind in ('cylinder', 'square', 'triangle'):
+            for scale in config['test_scales']:
+                key = f'test/{kind}/scale_{round(100*scale):03d}'
+                assert size_counts.get(key, 0) == config['test_groups_per_shape']
     # Dùng chung mẫu đại diện đã chọn trong khi kiểm tra manifest.
     if preview:
         make_preview(root, examples)
     if preview_3d:
         make_preview_3d(root, examples, config, tank, fraction)
     print(json.dumps({'samples': len(rows), 'splits': summary, 'status': 'passed',
-                      'stage1_required': require_stage1}, indent=2))
+                      'stage1_required': require_stage1, 'measurements': count, 'size_counts': size_counts}, indent=2))
 
 
 def make_preview(root, examples):

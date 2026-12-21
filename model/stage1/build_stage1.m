@@ -1,5 +1,5 @@
 function build_stage1(output_root, reference_root)
-% Stage 1: doc 416 gia tri dV va tao anh JAC/GREIT tren luoi XYZ.
+% Stage 1: doc dV theo giao thuc dataset va tao anh JAC/GREIT tren luoi XYZ.
 %   build_stage1()                  Tinh lai toan tu cho bo trong eit_config.
 %   build_stage1(output_root)       Tinh lai cho bo du lieu chi dinh.
 %   build_stage1(output_root, reference_root)  Dung toan tu tham chieu da luu.
@@ -13,37 +13,42 @@ if nargin < 1 || isempty(output_root)
 end
 use_cached_operators = nargin >= 2 && ~isempty(reference_root);
 
-if isempty(which('inv_solve'))
-    assert(isfile(settings.eidors_startup), 'Set c.eidors_startup in eit_config.m.');
-    run(settings.eidors_startup);
-end
-
 model_dir = fullfile(output_root, 'model');
 s = load(fullfile(model_dir, 'forward_model.mat'));
 config = s.c;
 config.output_root = output_root;
+if isempty(which('inv_solve'))
+    assert(isfile(config.eidors_startup), 'Set c.eidors_startup in the dataset configuration.');
+    run(config.eidors_startup);
+end
 fields = reconstruction_settings();
+% Honor the dataset's saved experiment settings, including custom overrides.
+for i = 1:numel(fields)
+    if ~isfield(config,fields{i})
+        config.(fields{i}) = settings.(fields{i});
+    end
+end
+if ~use_cached_operators && all(cellfun(@(name) isfile(fullfile(model_dir,name)), ...
+        {'jac_stage1.mat','greit_stage1.mat','greit_output_mapping.mat'}))
+    reference_root = output_root;
+    use_cached_operators = true;
+end
 
 % 1. Chon nguon cua toan tu. Ca hai nhanh dung chung vong lap tai tao.
 if use_cached_operators
     reference_dir = fullfile(reference_root, 'model');
     [jacobian, greit, mapping] = load_compatible_operators(reference_dir, s, fields);
 else
-    % Khi tinh lai, tham so JAC/GREIT lay tu eit_config.m.
-    % Hinh hoc, giao thuc va luoi XYZ lay tu forward_model.mat cua dataset.
-    for i = 1:numel(fields)
-        name = fields{i};
-        config.(name) = settings.(name);
-    end
     jacobian = build_jacobian_operator(s, config, model_dir);
     [greit, mapping] = build_greit_operator(s, config, model_dir);
 end
-assert(size(jacobian.R_jac, 2) == 416 && size(greit.imdl.solve_use_matrix.RM, 2) == 416);
+assert(size(jacobian.R_jac, 2) == numel(s.vh.meas) && ...
+    size(greit.imdl.solve_use_matrix.RM, 2) == numel(s.vh.meas));
 
 % 2. Tai tao tung mau tu dV va ghi ba mang NPY.
 reconstruct_samples(output_root, s, config, jacobian, greit, mapping, use_cached_operators);
 
-if use_cached_operators
+if use_cached_operators && ~strcmp(reference_dir,model_dir)
     for name = {'jac_stage1.mat', 'greit_stage1.mat', 'greit_output_mapping.mat'}
         copyfile(fullfile(reference_dir, name{1}), fullfile(model_dir, name{1}));
     end
@@ -89,7 +94,7 @@ fprintf('Building fixed JAC3D Gaussian-prior reconstruction...\n');
 % Jacobian cho biet dien ap thay doi ra sao khi do dan FEM thay doi.
 Jfine = calc_jacobian(mk_image(fmdl,c.sigma_background));
 % Kiem tra quy uoc dV bang mot nhieu loan do dan nho.
-assert(size(Jfine,1)==416 && size(Jfine,2)==size(fmdl.elems,1));
+assert(size(Jfine,1)==numel(vh.meas) && size(Jfine,2)==size(fmdl.elems,1));
 [~,probe_element] = max(sum(abs(Jfine),1));
 probe_img = mk_image(fmdl,c.sigma_background);
 perturbation = 1e-3*c.sigma_background;
@@ -146,7 +151,7 @@ gopt.noise_figure = c.greit_noise_figure;
 imdl.jacobian_bkgnd.value = c.sigma_background;
 imdl = mk_GREIT_model(imdl,c.greit_desired_radius,c.greit_fixed_weight,gopt);
 imdl.inv_solve.calc_solution_error = 0;
-assert(size(imdl.solve_use_matrix.RM,2)==416);
+assert(size(imdl.solve_use_matrix.RM,2)==numel(vh.meas));
 save(fullfile(model_dir,'greit_stage1.mat'),'imdl','distr','c','-v7.3');
 % Moi tam voxel XYZ lay gia tri tu phan tu GREIT chua no.
 probe = inv_solve(imdl,vh.meas,vh.meas);
@@ -170,6 +175,12 @@ output_names = {'jac_64.npy', 'greit_64.npy', 'input_2ch.npy'};
 if write_marker
     output_names{end+1} = 'stage1_complete.json';
 end
+noise_settings = struct('relative_range',[0,0],'floor_fraction',0,'seed_offset',0);
+if isfield(c,'stage1_noise_relative_range')
+    noise_settings.relative_range = c.stage1_noise_relative_range;
+    noise_settings.floor_fraction = c.stage1_noise_floor_fraction;
+    noise_settings.seed_offset = c.stage1_noise_seed_offset;
+end
 
 for i = 1:height(samples)
     split = char(samples.split(i));
@@ -177,12 +188,24 @@ for i = 1:height(samples)
     folder = fullfile(root, split, sample_id);
     % Nhánh cached tiếp tục từ mẫu còn thiếu. Nhánh tính lại dựng mọi mẫu.
     if use_cached_operators && all(cellfun(@(name) isfile(fullfile(folder, name)), output_names))
-        fprintf('Resume Stage 1: %s/%s\n', split, sample_id);
-        continue;
+        marker_path = fullfile(folder,'stage1_complete.json');
+        if isfile(marker_path)
+            marker = jsondecode(fileread(marker_path));
+            if isfield(marker,'noise_settings') && ...
+                    isequal(marker.noise_settings.relative_range(:),noise_settings.relative_range(:)) && ...
+                    marker.noise_settings.floor_fraction==noise_settings.floor_fraction && ...
+                    marker.noise_settings.seed_offset==noise_settings.seed_offset
+                fprintf('Resume Stage 1: %s/%s\n', split, sample_id);
+                continue;
+            end
+        end
     end
 
     measurements = load(fullfile(folder, 'measurements.mat'), 'dV');
     dV = double(measurements.dV);
+    meta = jsondecode(fileread(fullfile(folder,'metadata.json')));
+    [dV,noise_info] = stage1_noisy_voltage(dV,voltage_reference,noise_settings,meta.seed);
+    write_json(fullfile(folder,'stage1_noise.json'),noise_info);
 
     % JAC: nhan voi R_jac, dien luoi tho, noi suy ve XYZ va xoa ngoai be.
     coarse_volume = zeros(c.jac_grid_size);
@@ -215,7 +238,7 @@ for i = 1:height(samples)
     write_npy_eit(fullfile(folder, 'input_2ch.npy'), input);
     if write_marker
         write_json(fullfile(folder, 'stage1_complete.json'), ...
-            struct('sample_id', sample_id, 'complete', true));
+            struct('sample_id', sample_id, 'complete', true,'noise_settings',noise_settings));
     end
     fprintf('Stage 1: %d/%d %s/%s\n', i, height(samples), split, sample_id);
 end

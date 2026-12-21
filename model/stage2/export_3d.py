@@ -14,6 +14,7 @@ import numpy as np
 
 from .data import grid_from_dataset, read_json, write_json
 from .evaluate import summarize
+from .file_io import write_csv
 
 
 def save_comparison(path, raw, probability, prediction, target=None, grid=None):
@@ -141,8 +142,18 @@ def representative_samples(root, predictions):
     for row in rows:
         if row["split"] == "test" and (predictions/row["sample_id"]/"metrics.json").is_file():
             # First occurrence by manifest order, never best Dice / visual selection.
-            chosen.setdefault(row["shape"], row["sample_id"])
-    return [(shape, chosen[shape]) for shape in ("cylinder", "square", "triangle", "empty") if shape in chosen]
+            chosen.setdefault((row["shape"], row.get("size_bin", "legacy")), row["sample_id"])
+    return [(shape, sid) for shape in ("cylinder", "square", "triangle", "empty")
+            for (kind, size), sid in sorted(chosen.items()) if kind == shape]
+
+
+def summarize_by_size(rows):
+    """Keep empty controls separate; never let large objects hide small-object errors."""
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["shape"], row["size_bin"]), []).append(row)
+    return [{"shape": shape, "size_bin": size, "size_scale": group[0].get("size_scale"),
+             **summarize(group)} for (shape, size), group in sorted(groups.items())]
 
 
 def save_rotation(path, target, prediction, grid, title):
@@ -171,6 +182,7 @@ def main():
     parser.add_argument("--prediction-root", type=Path, required=True)
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--no-animations", action="store_true", help="Skip costly rotating GIFs; retain static 3D, OBJ and VTI")
     args = parser.parse_args()
     import matplotlib
     matplotlib.use("Agg")
@@ -178,16 +190,29 @@ def main():
     grid = grid_from_dataset(args.data_root)
     output = args.output_dir
     output.mkdir(parents=True, exist_ok=True)
+    with (args.data_root/"manifest.csv").open(newline="", encoding="utf-8-sig") as handle:
+        expected_test = {r["sample_id"] for r in csv.DictReader(handle) if r["split"] == "test"}
+    actual_test = {p.name for p in args.prediction_root.glob("sample_*") if (p/"metrics.json").is_file()}
+    if actual_test != expected_test:
+        raise ValueError("3D report requires predictions for exactly the complete test split")
     all_rows = []
     for folder in sorted(args.prediction_root.glob("sample_*")):
         metrics = read_json(folder/"metrics.json")
-        metrics["shape"] = read_json(args.data_root/"test"/folder.name/"metadata.json")["geometry"]["kind"]
+        meta = read_json(args.data_root/"test"/folder.name/"metadata.json")
+        metrics.update(shape=meta["geometry"]["kind"], size_bin=meta.get("size_bin", "legacy"),
+                       size_scale=meta.get("size_scale"), group_id=meta.get("group_id", folder.name),
+                       object_height=meta["geometry"]["height"],
+                       object_radius=meta["geometry"].get("radius", 0),
+                       object_side=meta["geometry"].get("side", 0))
         all_rows.append(metrics)
         export_vti(folder/"volume_3d.vti", np.load(folder/"prediction_mask.npy"),
                    np.load(folder/"ground_truth.npy"), np.load(folder/"foreground_probability.npy"), grid)
         print(f"Exported VTK {folder.name}", flush=True)
     if not all_rows:
         raise ValueError("No evaluated test predictions")
+    by_size = summarize_by_size(all_rows)
+    write_csv(output/"metrics_by_shape_size.csv", by_size)
+    write_csv(output/"test_metrics_with_sizes.csv", all_rows)
     chosen = representative_samples(args.data_root, args.prediction_root)
     fig = plt.figure(figsize=(15, 5*len(chosen)))
     examples = []
@@ -197,6 +222,8 @@ def main():
         prediction, target = np.load(folder/"prediction_mask.npy"), np.load(folder/"ground_truth.npy")
         raw = np.load(args.data_root/"test"/sid/"jac_64.npy")
         metrics = read_json(folder/"metrics.json")
+        meta = read_json(args.data_root/"test"/sid/"metadata.json")
+        size_bin = meta.get("size_bin", "legacy")
         peak = float(np.abs(raw).max())
         threshold = .4*peak
         for col in range(4):
@@ -218,16 +245,18 @@ def main():
                 add_surface(ax, (prediction == 0) & (target == 1), grid, "#e6b52f")
                 name = "TP green / FP red / FN gold"
             setup_axes(ax, grid)
-            ax.set_title(f"{sid} ({shape})\n{name}", fontsize=9)
+            ax.set_title(f"{sid} ({shape}, {size_bin})\n{name}", fontsize=9)
         destination = output/sid
         destination.mkdir(exist_ok=True)
         export_obj(destination/"prediction.obj", prediction, grid)
         export_obj(destination/"ground_truth.obj", target, grid)
-        if shape != "empty":
+        if shape != "empty" and not args.no_animations:
             rotations.append((destination/"rotation_3d.gif", target, prediction,
-                              f"{sid} / {shape} / Dice={metrics['dice']:.3f}"))
+                              f"{sid} / {shape} / {size_bin} / Dice={metrics['dice']:.3f}"))
         examples.append({"sample_id": sid, "shape": shape, "dice": metrics["dice"],
-                         "selection": "first test sample of each shape in manifest order"})
+                         "size_bin": size_bin, "size_scale": meta.get("size_scale"),
+                         "group_id": meta.get("group_id", sid),
+                         "selection": "first test sample of each shape and size in manifest order"})
     fig.suptitle("Held-out test: physical XYZ aspect ratio; argmax masks without postprocessing", fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, .97])
     fig.savefig(output/"comparison_3d.png", dpi=130, bbox_inches="tight")
@@ -239,11 +268,13 @@ def main():
     with (args.run_dir/"history.csv").open(newline="", encoding="utf-8") as f:
         history = list(csv.DictReader(f))
     epochs = [int(r["epoch"]) for r in history]
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
     for split in ("train", "val"):
         axes[0].plot(epochs, [float(r[split+"_loss"]) for r in history], label=split)
         axes[1].plot(epochs, [float(r[split+"_dice"]) for r in history], label=split)
-    for ax, name in zip(axes, ("Loss", "Foreground Dice")):
+    axes[2].step(epochs, [float(r["learning_rate"]) for r in history], where="post", label="learning rate")
+    axes[2].set_yscale("log")
+    for ax, name in zip(axes, ("Loss", "Foreground Dice", "Learning rate")):
         ax.set(xlabel="Epoch", ylabel=name); ax.legend(); ax.grid(alpha=.2)
     fig.tight_layout(); fig.savefig(output/"training_curves.png", dpi=130); plt.close(fig)
     nonempty = [r for r in all_rows if not r["target_empty"]]
@@ -257,7 +288,9 @@ def main():
               "checkpoint_selection": "validation macro foreground Dice", "grid": grid,
               "test_all": summarize(all_rows), "test_nonempty": summarize(nonempty),
               "test_empty": summarize(empty), "representative_examples": examples,
-              "selection": "first occurrence of each shape; no test metric selection",
+              "test_by_shape_size": by_size,
+              "animations": not args.no_animations,
+              "selection": "first occurrence of each shape and size; no test metric selection",
               "postprocessing": None, "all_test_volumes": prediction_link+"/<sample_id>/volume_3d.vti",
               "archive": "../results_3d.zip"}
     write_json(output/"report.json", report)
@@ -275,10 +308,20 @@ def main():
              "<img src='training_curves.png'><img src='comparison_3d.png'>",
              f"<p><a href='report.json'>Full metrics</a> / <a href='{prediction_link}/metrics.csv'>Per-sample CSV</a></p>"]
     lines.append("<p><a href='../results_3d.zip'>Download 3D results bundle</a></p>")
+    lines.append("<h2>Test by shape and size</h2><p>Sizes below the training range evaluate size generalization. "
+                 "Empty controls are reported separately. Coordinates use model length units.</p>"
+                 "<p><a href='metrics_by_shape_size.csv'>Grouped CSV</a> / "
+                 "<a href='test_metrics_with_sizes.csv'>All test sizes and metrics</a></p>"
+                 "<table><tr><th>Shape</th><th>Size</th><th>Samples</th><th>Dice</th><th>IoU</th></tr>")
+    for group in by_size:
+        lines.append(f"<tr><td>{html.escape(group['shape'])}</td><td>{html.escape(group['size_bin'])}</td>"
+                     f"<td>{group['samples']}</td><td>{group['dice']:.4f}</td><td>{group['iou']:.4f}</td></tr>")
+    lines.append("</table>")
     for example in examples:
         sid = example["sample_id"]
-        lines.append(f"<h2>{html.escape(sid)} / {example['shape']} / Dice {example['dice']:.4f}</h2>")
-        if example["shape"] != "empty":
+        lines.append(f"<h2>{html.escape(sid)} / {html.escape(example['shape'])} / "
+                     f"{html.escape(example['size_bin'])} / Dice {example['dice']:.4f}</h2>")
+        if example["shape"] != "empty" and not args.no_animations:
             lines.append(f"<img src='{sid}/rotation_3d.gif'>")
         lines.append(f"<p><a href='{sid}/prediction.obj'>Prediction OBJ</a> / "
                      f"<a href='{sid}/ground_truth.obj'>Ground truth OBJ</a> / "
