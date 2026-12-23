@@ -15,7 +15,7 @@ build_stage1(c.output_root);
 
 Tên hàm `generate_5000` giữ tương thích; số mẫu lấy từ `c.split_counts` (mặc định [12000,1500,1500]). Đặt `c.build_stage1=false` để chỉ sinh raw. Một thử nghiệm nhỏ vẫn cần đủ nhóm test, ví dụ `c.split_counts=[12,3,15]; c.test_groups_per_shape=1; c.output_root=fullfile(pwd,'dataset','dataset_smoke');`.
 
-`stage1_noisy_voltage.m` thêm Gaussian vào `measurements.mat:dV` trước tái tạo. JAC/GREIT dùng chung vector; raw không bị thay đổi. `relative` lấy đều trong `stage1_noise_relative_range`; sigma mỗi kênh là `relative*abs(vh) + stage1_noise_floor_fraction*max(abs(vh))`. Seed bằng seed mẫu cộng `stage1_noise_seed_offset`. Nhiễu sinh một lần cho mỗi mẫu ở cả train/val/test, không lấy lại theo epoch Stage 2. `stage1_noise.json` lưu mức nhiễu và seed.
+Hàm cục bộ `stage1_noisy_voltage` trong `build_stage1.m` thêm nhiễu Gaussian vào vector `dV` đã đọc từ `measurements.mat`. JAC và GREIT dùng chung vector này. `relative` lấy đều trong `stage1_noise_relative_range`. Độ lệch chuẩn mỗi phép đo là `relative*abs(vh) + stage1_noise_floor_fraction*max(abs(vh))`. Seed bằng seed mẫu cộng `stage1_noise_seed_offset`. Stage 1 sinh nhiễu một lần cho mỗi mẫu ở cả train, validation và test. `stage1_noise.json` lưu mức nhiễu và seed.
 
 Mỗi mẫu nhận `jac_64.npy`, `greit_64.npy` (float32 XYZ 64³), và `input_2ch.npy` (JAC rồi GREIT). Stage 2 mặc định dùng JAC.
 

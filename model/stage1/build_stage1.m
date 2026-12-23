@@ -204,6 +204,7 @@ for i = 1:height(samples)
     measurements = load(fullfile(folder, 'measurements.mat'), 'dV');
     dV = double(measurements.dV);
     meta = jsondecode(fileread(fullfile(folder,'metadata.json')));
+    % Thêm nhiễu một lần để JAC và GREIT dùng cùng vector điện áp.
     [dV,noise_info] = stage1_noisy_voltage(dV,voltage_reference,noise_settings,meta.seed);
     write_json(fullfile(folder,'stage1_noise.json'),noise_info);
 
@@ -242,6 +243,25 @@ for i = 1:height(samples)
     end
     fprintf('Stage 1: %d/%d %s/%s\n', i, height(samples), split, sample_id);
 end
+end
+
+function [noisy,info] = stage1_noisy_voltage(dV,reference,settings,sample_seed)
+% Tạo nhiễu Gaussian theo điện áp nền và seed riêng của mỗi mẫu.
+bounds = settings.relative_range(:);
+assert(numel(bounds)==2 && all(isfinite(bounds)) && all(bounds>=0) && bounds(2)>=bounds(1));
+assert(isfinite(settings.floor_fraction) && settings.floor_fraction>=0);
+assert(isequal(size(dV),size(reference)) && all(isfinite(dV(:))) && all(isfinite(reference(:))));
+% Khôi phục trạng thái RNG của bên gọi sau khi sinh nhiễu.
+previous = rng;
+restore = onCleanup(@() rng(previous));
+seed = sample_seed+settings.seed_offset;
+rng(seed,'twister');
+relative = bounds(1)+diff(bounds)*rand;
+sigma = relative*abs(reference)+settings.floor_fraction*max(abs(reference));
+noisy = dV+sigma.*randn(size(dV));
+info = struct('seed',seed,'relative',relative,'floor_fraction',settings.floor_fraction, ...
+    'definition','sigma = relative*abs(vh) + floor_fraction*max(abs(vh))', ...
+    'input','measurements.mat:dV','measurement_count',numel(dV),'noise_l2',norm(noisy-dV));
 end
 
 function write_json(path, data)
