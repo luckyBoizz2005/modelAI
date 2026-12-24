@@ -13,7 +13,7 @@
     "test_scales": [0.4, 0.55, 0.7, 0.85, 1.0],
     "test_groups_per_shape": 90,
     "stage1_noise_relative_range": [0.001, 0.005],
-    "stage1_noise_floor_fraction" 0.0001,
+    "stage1_noise_floor_fraction": 0.0001,
     "stage1_noise_seed_offset": 3000000
   },
   "input_filename": "jac_64.npy",

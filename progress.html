@@ -1,0 +1,51 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="20"><title>Tiến độ train EIT</title>
+<style>body{font:16px/1.6 system-ui;max-width:1200px;margin:26px auto;padding:0 22px;color:#17283a;background:#f7f9fc}
+h1{margin-bottom:4px}.muted{color:#586b7e;font-size:14px}section,.notice{background:white;padding:20px;margin:20px 0;border:1px solid #dce4ed;border-radius:10px}
+.notice{border-left:5px solid #c27a19;background:#fff9eb}table{border-collapse:collapse;width:100%}td,th{padding:11px;text-align:left;border-bottom:1px solid #e1e7ed}
+progress{width:130px;height:12px;accent-color:#147bb5}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.card{background:#edf3fa;padding:14px;border-radius:8px}.value{font-size:24px;font-weight:650}svg{width:100%;max-height:300px}svg text{font-size:13px;fill:#586b7e}
+a{color:#12669e}pre{white-space:pre-wrap;overflow-wrap:anywhere}.warning{color:#a62724;white-space:pre-wrap}.scroll{overflow-x:auto}</style>
+<h1>Theo dõi huấn luyện EIT</h1><p class="muted">15,000 mẫu</p>
+<div class="notice"><b>Job đang chạy trên máy cá nhân này.</b> Đóng IDE/chat vẫn có thể tiếp tục khi máy hoạt động.
+<b>Tắt nguồn hoặc sleep sẽ dừng tính toán.</b> Muốn train liên tục khi máy cá nhân tắt cần chuyển job sang máy chủ/cloud luôn bật;
+hiện chưa có máy chủ cloud được cấu hình. Resume từ checkpoint sau khi bật lại không phải train trong lúc máy tắt.</div>
+<section><h2>Kiểm tra toàn bộ dataset</h2><p>Trạng thái: <b>running</b> ·
+Cập nhật: 24/12/2026 07:03:39 (UTC+7) · <span id="heartbeat" data-updated="2026-12-24T00:03:39.322897+00:00">Đang kiểm tra độ mới…</span></p>
+<div class="scroll"><table><thead><tr><th>Công đoạn</th><th>Đã hoàn tất / tối đa</th><th>Tiến độ</th><th>Tình trạng</th></tr></thead>
+<tbody><tr><td>Mô phỏng FEM</td><td>15,000 / 15,000</td><td><progress value="15000" max="15000"></progress> 100.0%</td><td>Hoàn tất</td></tr><tr><td>Dựng JAC/GREIT</td><td>15,000 / 15,000</td><td><progress value="15000" max="15000"></progress> 100.0%</td><td>Hoàn tất</td></tr><tr><td>Kiểm tra dataset</td><td>0 / 1</td><td><progress value="0" max="1"></progress> 0.0%</td><td>Đang kiểm tra</td></tr><tr><td>Epoch đã hoàn tất</td><td>0 / 50</td><td><progress value="0" max="50"></progress> 0.0%</td><td>Chờ dữ liệu</td></tr><tr><td>Inference test</td><td>0 / 1,500</td><td><progress value="0" max="1500"></progress> 0.0%</td><td>Đang chờ</td></tr><tr><td>Báo cáo 3D</td><td>0 / 1</td><td><progress value="0" max="1"></progress> 0.0%</td><td>Đang chờ</td></tr></tbody></table></div></section>
+<section><h2>Huấn luyện và early stopping</h2><div class="cards">
+<div class="card">Epoch hiện tại<div class="value">—</div></div>
+<div class="card">Batch của giai đoạn<div class="value">—</div></div>
+<div class="card">Loss tạm tính · —<div class="value">—</div></div>
+<div class="card">Validation Dice tốt nhất<div class="value">—</div></div>
+<div class="card">Epoch không cải thiện<div class="value">0 / 10</div></div></div>
+<p>Epoch có số liệu gần nhất <b>—</b> · Learning rate đã ghi <b>—</b></p>
+<div class="scroll"><table><tr><th>Tập</th><th>Loss</th><th>Dice</th><th>IoU</th><th>Precision</th><th>Recall</th></tr>
+<tr><td>Train</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>Validation</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr></table></div>
+<p>Checkpoint run mới: Chưa có checkpoint của run mới (UTC+7). Nếu mất điện giữa epoch, phần epoch chưa lưu sẽ cần chạy lại.</p>
+<p class="muted">Biểu đồ xuất hiện sau epoch đầu tiên của run mới.</p></section><section><h2>Log và kết quả</h2><p><a href="logs/generation.log">FEM / JAC / GREIT</a> ·
+<a href="logs/training.log">Log train</a> · <a href="status.json">Trạng thái gốc</a> ·
+<a href="training/history.csv">Lịch sử CSV</a> ·
+<a href="results/report_3d/index.html">Báo cáo 3D khi hoàn tất</a></p>
+<details><summary>Chi tiết kỹ thuật</summary><pre>{
+  &quot;state&quot;: &quot;running&quot;,
+  &quot;runner_pid&quot;: 10360,
+  &quot;device&quot;: &quot;cuda:0&quot;,
+  &quot;phase&quot;: &quot;dataset_validation&quot;,
+  &quot;log&quot;: &quot;D:\\Share\\Cuong_folder\\3D_modelingAI\\modelAI\\model\\stage2\\runs\\eit_interring_15000_cuda\\logs\\dataset_validation.log&quot;,
+  &quot;splits&quot;: {
+    &quot;train&quot;: 12000,
+    &quot;val&quot;: 1500,
+    &quot;test&quot;: 1500
+  },
+  &quot;requested_new_samples&quot;: 15000,
+  &quot;updated_utc&quot;: &quot;2026-12-24T00:03:39.322897+00:00&quot;
+}</pre></details></section>
+<p class="muted">Trang tự tải lại mỗi 20 giây. Bảng theo dõi không thay thế máy chạy training và không chứng minh job đang chạy trên cloud.</p>
+<script>const e=document.getElementById('heartbeat');const jobState="running";function tick(){
+if(jobState==='complete'){e.textContent='Job đã hoàn tất';return;}if(jobState==='failed'){e.textContent='Job đã dừng do lỗi';return;}
+const t=Date.parse(e.dataset.updated);const age=(Date.now()-t)/1000;
+if(!Number.isFinite(age)){e.textContent='Chưa có heartbeat';return;}
+if(age>90){e.textContent='Tiến độ đã cũ: '+Math.round(age)+' giây chưa cập nhật; kiểm tra tiến trình/máy';e.style.color='#a62724';}
+else{e.textContent='Cập nhật gần nhất '+Math.max(0,Math.round(age))+' giây trước';e.style.color='#276c44';}}tick();setInterval(tick,1000);</script></html>
