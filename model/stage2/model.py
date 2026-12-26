@@ -64,3 +64,24 @@ class ResidualUNet3D(nn.Module):
         for decoder, skip in zip(self.decoders, reversed(features[:-1])):
             x = decoder(x, skip)
         return self.head(x)  # logits; no softmax and no input-to-mask residual
+
+
+class VoltageToVolume(nn.Module):
+    """Map the H_MULTI voltage vector directly to 64-cubed segmentation logits."""
+    def __init__(self, in_channels=1, out_channels=2, base_channels=16):
+        super().__init__()
+        if in_channels != 1 or out_channels != 2 or base_channels < 1:
+            raise ValueError("Expected one voltage vector and two output classes")
+        self.channels = base_channels
+        self.project = nn.Linear(1344, base_channels * 8 * 8 * 8)
+        self.blocks = nn.ModuleList([ResidualBlock(base_channels, base_channels) for _ in range(3)])
+        self.head = nn.Conv3d(base_channels, out_channels, 1)
+
+    def forward(self, x):
+        if x.ndim != 2 or x.shape[1] != 1344:
+            raise ValueError("Expected (B,1344) H_MULTI voltages")
+        x = self.project(x).reshape(-1, self.channels, 8, 8, 8)
+        for block in self.blocks:
+            x = F.interpolate(x, scale_factor=2, mode="trilinear", align_corners=False)
+            x = block(x)
+        return self.head(x)

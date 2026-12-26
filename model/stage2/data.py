@@ -44,6 +44,16 @@ def checked_volume(path, shape, label=False, *, compact_label=False):
     return a.astype(np.float32, copy=False)
 
 
+
+def checked_input(path, shape):
+    path = Path(path)
+    if path.suffix.lower() != ".csv":
+        return checked_volume(path, shape)
+    values = np.loadtxt(path, delimiter=",", dtype=np.float32)
+    if values.shape != (1344,) or not np.isfinite(values).all():
+        raise ValueError(f"{path}: expected 1344 finite voltage measurements")
+    return values
+
 def grid_from_dataset(root):
     config = read_json(Path(root) / "model/config.json")
     shape = config["grid_size"]
@@ -96,7 +106,7 @@ def dataset_records(root, input_filename="jac_64.npy", label_filename="binary_mo
             raise ValueError("Sample path escapes dataset root")
         meta = read_json(folder / "metadata.json")
         validate_metadata(meta, sid, split)
-        checked_volume(folder / input_filename, grid["shape"])
+        checked_input(folder / input_filename, grid["shape"])
         label = checked_volume(folder / label_filename, grid["shape"], label=True, compact_label=True)
         if (label[~tank] != 0).any():
             raise ValueError(f"{sid}: label extends outside the tank")
@@ -130,7 +140,8 @@ def fit_normalization(root, records, shape, tank):
     count, mean, m2 = 0, 0.0, 0.0
     train = [r for r in records if r["split"] == "train"]
     for record in train:
-        values = checked_volume(Path(root) / record["input"], shape)[tank].astype(np.float64)
+        values = checked_input(Path(root) / record["input"], shape)
+        values = (values[tank] if values.ndim == 3 else values).astype(np.float64)
         n, batch_mean = values.size, float(values.mean())
         delta = batch_mean - mean
         m2 += float(np.square(values - batch_mean).sum()) + delta**2 * count*n/(count+n)
@@ -143,7 +154,7 @@ def fit_normalization(root, records, shape, tank):
         raise ValueError("Training input has zero/invalid standard deviation")
     return {"mean": [mean], "std": [std], "voxel_count": count,
             "fit_split": "train", "sample_ids": [r["sample_id"] for r in train],
-            "method": "global_per_channel_population_mean_std_inside_valid_domain"}
+            "method": "global_population_mean_std_train_inputs"}
 
 
 def normalize(x, stats, tank):
@@ -152,10 +163,11 @@ def normalize(x, stats, tank):
     x = np.array(x, dtype=np.float32, order="C", copy=True)
     x -= stats["mean"][0]
     x /= stats["std"][0]
-    x[~tank] = 0.0
+    if x.ndim == 3:
+        x[~tank] = 0.0
     if not np.isfinite(x).all():
         raise ValueError("Non-finite normalized input")
-    return x[None]
+    return x[None] if x.ndim == 3 else x
 
 
 class EITDataset(Dataset):
@@ -176,7 +188,7 @@ class EITDataset(Dataset):
             if not self.compact_targets:
                 target = target.long()
         else:
-            x = checked_volume(self.root / r["input"], self.grid["shape"])
+            x = checked_input(self.root / r["input"], self.grid["shape"])
             inputs = torch.from_numpy(normalize(x, self.stats, self.tank))
             del x
             y = checked_volume(self.root / r["label"], self.grid["shape"], label=True,

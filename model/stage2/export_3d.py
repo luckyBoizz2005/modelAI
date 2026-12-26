@@ -26,9 +26,12 @@ def save_comparison(path, raw, probability, prediction, target=None, grid=None):
     if anchor.any():
         centre = np.rint(np.argwhere(anchor).mean(axis=0)).astype(int)
     else:
-        centre = np.asarray(np.unravel_index(np.abs(raw).argmax(), raw.shape)) if np.any(raw) else np.asarray(raw.shape)//2
-    arrays = [raw, probability, prediction]
-    titles = ["JAC (raw)", "Foreground probability", "Prediction (argmax)"]
+        centre = np.asarray(prediction.shape)//2
+    arrays = [probability, prediction]
+    titles = ["Foreground probability", "Prediction (argmax)"]
+    if raw is not None:
+        arrays.insert(0, raw)
+        titles.insert(0, "JAC (raw)")
     if target is not None:
         arrays.append(target)
         titles.append("Ground truth (FEM)")
@@ -36,12 +39,12 @@ def save_comparison(path, raw, probability, prediction, target=None, grid=None):
     # Each tuple is (fixed axis, horizontal axis, vertical axis).
     views = [(2, 0, 1), (1, 0, 2), (0, 1, 2)]
     names = "xyz"
-    limit = max(float(np.max(np.abs(raw))), 1e-12)
+    limit = max(float(np.max(np.abs(raw))), 1e-12) if raw is not None else 1.0
     for row, (fixed, horizontal, vertical) in enumerate(views):
         for col, a in enumerate(arrays):
             # Identical transpose for input, probability, prediction and truth.
             image = np.take(a, int(centre[fixed]), axis=fixed).T
-            options = {"cmap": "RdBu_r", "vmin": -limit, "vmax": limit} if col == 0 else {
+            options = {"cmap": "RdBu_r", "vmin": -limit, "vmax": limit} if raw is not None and col == 0 else {
                 "cmap": "viridis", "vmin": 0, "vmax": 1}
             if grid:
                 options["extent"] = [*grid["bounds"][horizontal], *grid["bounds"][vertical]]
@@ -214,29 +217,21 @@ def main():
     write_csv(output/"metrics_by_shape_size.csv", by_size)
     write_csv(output/"test_metrics_with_sizes.csv", all_rows)
     chosen = representative_samples(args.data_root, args.prediction_root)
-    fig = plt.figure(figsize=(15, 5*len(chosen)))
+    fig = plt.figure(figsize=(12, 5*len(chosen)))
     examples = []
     rotations = []
     for row, (shape, sid) in enumerate(chosen):
         folder = args.prediction_root/sid
         prediction, target = np.load(folder/"prediction_mask.npy"), np.load(folder/"ground_truth.npy")
-        raw = np.load(args.data_root/"test"/sid/"jac_64.npy")
         metrics = read_json(folder/"metrics.json")
         meta = read_json(args.data_root/"test"/sid/"metadata.json")
         size_bin = meta.get("size_bin", "legacy")
-        peak = float(np.abs(raw).max())
-        threshold = .4*peak
-        for col in range(4):
-            ax = fig.add_subplot(len(chosen), 4, row*4+col+1, projection="3d")
+        for col in range(3):
+            ax = fig.add_subplot(len(chosen), 3, row*3+col+1, projection="3d")
             if col == 0:
-                if threshold > 0:
-                    add_surface(ax, raw <= -threshold, grid, "#2676bd")
-                    add_surface(ax, raw >= threshold, grid, "#cb3939")
-                name = f"JAC: 40% of sample peak ({peak:.2g})"
-            elif col == 1:
                 add_surface(ax, target, grid, "#e6b52f")
                 name = "Ground truth (FEM)"
-            elif col == 2:
+            elif col == 1:
                 add_surface(ax, prediction, grid, "#1f91ca")
                 name = f"Prediction | Dice={metrics['dice']:.3f}"
             else:
@@ -303,8 +298,7 @@ def main():
              f"Z-height RMSE (all): {report['test_all']['height_z_rmse']:.5f}. "
              f"For samples with objects, MAE is {report['test_nonempty']['height_z_mae']:.5f} "
              f"and RMSE is {report['test_nonempty']['height_z_rmse']:.5f} ({grid['coordinate_unit']}).</p>",
-             "<p>XYZ physical aspect ratio. Position units: model_length_unit. JAC is shown at 40% of each sample's "
-             "own absolute peak. An empty sample can show floating-point residuals at this relative threshold.</p>",
+             "<p>XYZ physical aspect ratio. Direct voltage-to-volume model; no JAC reconstruction.</p>",
              "<img src='training_curves.png'><img src='comparison_3d.png'>",
              f"<p><a href='report.json'>Full metrics</a> / <a href='{prediction_link}/metrics.csv'>Per-sample CSV</a></p>"]
     lines.append("<p><a href='../results_3d.zip'>Download 3D results bundle</a></p>")

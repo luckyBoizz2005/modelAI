@@ -15,12 +15,12 @@ from .metrics import segmentation_metrics, summarize
 def run_inference(args):
     import torch
 
-    from .data import (checked_volume, dataset_records, file_hash, normalize, read_json,
+    from .data import (checked_input, checked_volume, dataset_records, file_hash, normalize, read_json,
                        validate_metadata, write_json)
     from .engine import load_checkpoint, resolve_device
     from .export_3d import save_comparison
     from .file_io import write_csv
-    from .model import ResidualUNet3D
+    from .model import VoltageToVolume
 
     if args.cpu_threads < 1:
         raise ValueError("cpu_threads must be positive")
@@ -33,9 +33,11 @@ def run_inference(args):
         raise ValueError("Checkpoint tank mask/grid mismatch")
     contract = checkpoint["data_contract"]
     input_name, label_name = contract["input_filename"], contract["label_filename"]
+    if input_name != "voltages_1344.csv":
+        raise ValueError("Checkpoint is not a direct H_MULTI voltage model")
     device = resolve_device(args.device)
-    model = ResidualUNet3D(**checkpoint["model_config"]).to(device)
-    channels_last = checkpoint["train_config"].get("memory_format") == "channels_last_3d"
+    model = VoltageToVolume(**checkpoint["model_config"]).to(device)
+    channels_last = False
     if channels_last:
         model.to(memory_format=torch.channels_last_3d)
     model.load_state_dict(checkpoint["model_state_dict"])
@@ -96,7 +98,7 @@ def run_inference(args):
             metadata_path = path.parent / "metadata.json"
             if metadata_path.is_file():
                 validate_metadata(read_json(metadata_path), sid)
-            raw = checked_volume(path, grid["shape"])
+            raw = checked_input(path, grid["shape"])
             x = torch.from_numpy(normalize(raw, stats, tank))[None].to(device)
             if channels_last:
                 x = x.contiguous(memory_format=torch.channels_last_3d)
@@ -113,7 +115,7 @@ def run_inference(args):
                 rows.append(metrics)
                 write_json(destination / "metrics.json", metrics)
             if not args.no_plots:
-                save_comparison(destination / "comparison.png", raw, probability, prediction, target, grid)
+                save_comparison(destination / "comparison.png", None, probability, prediction, target, grid)
             write_json(destination / "prediction_info.json", {
                 "sample_id": sid, "input": str(path.resolve()), "grid": grid,
                 "normalization": stats, "checkpoint": str(args.checkpoint.resolve()),
@@ -151,7 +153,7 @@ def load_sample(root, row, data_root, checkpoint_hash):
     source = data_root / row["split"] / row["sample_id"]
     info = read_json(folder / "prediction_info.json")
     if (info["checkpoint_sha256"] != checkpoint_hash or
-            info["input_sha256"] != file_hash(source / "jac_64.npy") or
+            info["input_sha256"] != file_hash(source / Path(info["input"]).name) or
             info["label_sha256"] != file_hash(source / "binary_model.npy")):
         raise ValueError(f"Prediction provenance mismatch: {folder}")
     probability = np.load(folder / "foreground_probability.npy", allow_pickle=False)
@@ -358,8 +360,7 @@ def evaluate_saved(args):
     examples = sorted(positive, key=lambda r: r["dice"])[:3]
     for row in examples:
         folder = output / "test_predictions" / row["sample_id"]
-        raw = np.load(args.data_root / "test" / row["sample_id"] / "jac_64.npy", allow_pickle=False)
-        save_comparison(output / f"{row['sample_id']}_comparison.png", raw,
+        save_comparison(output / f"{row['sample_id']}_comparison.png", None,
                         np.load(folder / "foreground_probability.npy", allow_pickle=False),
                         np.load(folder / "prediction_mask.npy", allow_pickle=False),
                         np.load(folder / "ground_truth.npy", allow_pickle=False), grid)

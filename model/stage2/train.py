@@ -20,7 +20,7 @@ from .data import EITDataset, dataset_records, file_hash, fit_normalization, rea
 from .engine import (EarlyStopping, load_checkpoint, random_state, resolve_device, restore_random_state,
                      run_epoch, save_checkpoint, seed_everything)
 from .file_io import write_csv, write_json_atomic
-from .model import ResidualUNet3D
+from .model import VoltageToVolume
 from dataset.inspect_eit_dataset import canonical_protocol_value, expected_protocol
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +117,11 @@ def train_model(args):
         config["model"]["base_channels"] = args.base_channels
     if checkpoint and config["model"] != checkpoint["model_config"]:
         raise ValueError("Cannot change model architecture when resuming")
+    for source in (checkpoint, initialization):
+        if source and source.get("data_contract", {}).get("input_filename") != "voltages_1344.csv":
+            raise ValueError("Direct voltage model cannot use a JAC checkpoint")
+    if config["input_filename"] != "voltages_1344.csv":
+        raise ValueError("Direct model requires H_MULTI voltages_1344.csv")
     if initialization and config["model"] != initialization["model_config"]:
         raise ValueError("Initialization requires the same model architecture")
     if args.smoke:
@@ -173,7 +178,7 @@ def train_model(args):
                                     "optimizer": "reset", "epoch_numbering": "new dataset starts at 1"}
     else:
         stats = fit_normalization(config["data_root"], records, grid["shape"], tank)
-    config["normalization_domain"] = "tank" if has_tank else "full_volume"
+    config["normalization_domain"] = "voltage_measurements"
     amp = bool(config["amp"] and device.type == "cuda")
     config["amp_enabled"] = amp
     config["device_used"] = str(device)
@@ -186,8 +191,8 @@ def train_model(args):
         loaders[split] = DataLoader(dataset, batch_size=config["batch_size"], shuffle=split == "train",
                                     num_workers=config["num_workers"], pin_memory=device.type == "cuda",
                                     generator=generator if split == "train" else None)
-    model = ResidualUNet3D(**config["model"]).to(device)
-    model.use_channels_last_3d = config.get("memory_format", "contiguous") == "channels_last_3d"
+    model = VoltageToVolume(**config["model"]).to(device)
+    model.use_channels_last_3d = False
     if model.use_channels_last_3d:
         model.to(memory_format=torch.channels_last_3d)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["learning_rate"], weight_decay=config["weight_decay"])
@@ -235,7 +240,7 @@ def train_model(args):
                 "early_stopping_state": stopper.state_dict(),
                 "initial_validation_pending": initial_validation_pending,
                 "data_contract": {"axes": "x,y,z", "input_filename": config["input_filename"],
-                                  "label_filename": config["label_filename"], "input_channels": 1,
+                                  "label_filename": config["label_filename"], "input_measurements": 1344,
                                   "classes": ["background", "object"]}}
 
     def report_progress(phase, values):
@@ -382,9 +387,9 @@ def run_pipeline(eidors_startup, config_path=CONFIG, init_checkpoint=None, *,
 
     try:
         status(phase="preflight")
-        needs_generation = not (data / "model/stage1_config.json").is_file()
+        needs_generation = not (data / "manifest.csv").is_file()
         if train_only and needs_generation:
-            raise FileNotFoundError('--train-only requires a fully prepared dataset with stage1_config.json')
+            raise FileNotFoundError('--train-only requires a complete raw dataset with manifest.csv')
         environment = check_environment(config,eidors_startup,require_matlab=needs_generation,
                                         training=not prepare_only)
         write_json_atomic(run / "environment.json", environment)
@@ -396,13 +401,13 @@ def run_pipeline(eidors_startup, config_path=CONFIG, init_checkpoint=None, *,
             for key, value in {"seed": config["seed"], **config.get("dataset", {})}.items():
                 if canonical_protocol_value(key,saved.get(key)) != canonical_protocol_value(key,value):
                     raise ValueError(f"Existing dataset differs in {key}; use a new data_root/output_dir")
-        if not (data / "model/stage1_config.json").is_file():
+        if not (data / "manifest.csv").is_file():
             matlab = shutil.which("matlab")
             if not matlab or not eidors_startup or not eidors_startup.is_file():
                 raise FileNotFoundError("Provide --eidors-startup with an installed MATLAB and EIDORS")
             startup = eidors_startup.resolve().as_posix().replace("'", "''")
             overrides = dict(config.get("dataset", {}))
-            overrides.update(output_root=data.as_posix(), seed=config["seed"], build_stage1=True)
+            overrides.update(output_root=data.as_posix(), seed=config["seed"], build_stage1=False)
             override_path = run / "generation_config.json"
             write_json_atomic(override_path, overrides)
             filename = override_path.as_posix().replace("'", "''")
@@ -413,7 +418,7 @@ def run_pipeline(eidors_startup, config_path=CONFIG, init_checkpoint=None, *,
                      f"c.reference_model=[]; generate_5000('{startup}',c);")
             step("generation", matlab, *(["-wait"] if os.name == 'nt' else []), "-batch", batch)
         validation = run / "dataset_validation.json"
-        python_step("dataset_validation", "dataset/inspect_eit_dataset.py", data, "--require-stage1")
+        python_step("dataset_validation", "dataset/inspect_eit_dataset.py", data)
         summary = json.loads((logs / "dataset_validation.log").read_text(encoding="utf-8"))
         expected = dict(zip(("train", "val", "test"), config.get("dataset", {}).get(
             "split_counts", [4000, 500, 500])))

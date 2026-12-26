@@ -1,166 +1,20 @@
-# EIT 3D — H_MULTI, 5.000 mẫu
+# EIT 3D ? m?ng tr?c ti?p t? ?i?n ?p
 
-Pipeline: FEM → JAC/GREIT → Residual 3D U-Net → đánh giá test và xuất 3D.
-Chỉnh cấu hình tại [stage2/config_5000_cuda_50epochs.json](stage2/config_5000_cuda_50epochs.json).
-Mọi lệnh dưới đây chạy từ thư mục `model/`.
+Nh?nh `another-model` d?ng m?t m?ng h?c t? 1.344 gi? tr? `DeltaV = vi - vh` c?a H_MULTI ?? d? ?o?n hai l?p n?n/v?t th? tr?n l??i XYZ 64?. FEM v?n c?n ?? sinh d? li?u v? nh?n; kh?ng ch?y Stage 1 JAC/GREIT. M?ng m?i chi?u vector th?nh ??c tr?ng 8? r?i d?ng c?c kh?i t?ch ch?p 3D ?? t?ng k?ch th??c l?n 64?. ??y l? ki?n tr?c m?i, kh?ng th? d?ng checkpoint m?ng JAC c?.
 
-## Các file chính
+C?c tham s? d? li?u, protocol H_MULTI, 4.000/500/500 train/val/test, seed, l??i, nh?n, batch 8, AdamW, learning rate, loss, early stopping v? ti?u ch? ch?n checkpoint gi? theo c?u h?nh c?. Chu?n h?a m?t gi? tr? trung b?nh v? ?? l?ch chu?n to?n c?c t? c?c ?i?n ?p **train**; l?u trong checkpoint. Output d? ?o?n, Dice/IoU, nh?n v? h? t?a ?? gi? nh? c?. Th? m?c run m?i `stage2/runs/eit_H_MULTI_5000_direct_cuda` kh?ng ghi ?? m? h?nh ch?nh.
 
-| File | Nội dung |
-|---|---|
-| `dataset/eit_config.m` | Cấu hình MATLAB, quy tắc giao thức, ma trận bơm/đo và kiểm tra thứ tự điện cực |
-| `dataset/generate_5000.m` | Sinh dữ liệu hoặc trích nhóm góc, sau đó gọi Stage 1 |
-| `dataset/inspect_eit_dataset.py` | Kiểm tra dataset và đối chiếu độc lập giao thức MATLAB |
-| `stage1/build_stage1.m` | Tạo JAC/GREIT và xác minh cache |
-| `stage2/config_5000_cuda_50epochs.json` | Cấu hình chính cho dataset và huấn luyện |
-| `stage2/train.py` | Kiểm tra môi trường, điều phối pipeline, train và resume |
-| `stage2/requirements.txt` | Các phiên bản thư viện đã dùng khi kiểm thử |
+?? so s?nh gh?p c?p c?ng b?ng, d?ng **ch?nh c?ng dataset, split v? sample ID** v?i m? h?nh ch?nh; kh?ng sinh dataset m?i r?i gi? ??nh mesh gi?ng nhau. T?p d? li?u hi?n c? th? ch?a c?c file JAC, nh?ng m?ng n?y kh?ng ??c ch?ng. L?u ?: `voltages_1344.csv` ?? c? nhi?u t? b??c sinh FEM; m? h?nh ch?nh c?n th?m nhi?u Stage 1 tr??c JAC/GREIT. V? v?y hai ??u v?o m?ng c? m?c nhi?u kh?c nhau: k?t qu? l? so s?nh hai pipeline hi?n h?u, kh?ng ph?i th? nghi?m c? l?p ?nh h??ng c?a ki?n tr?c. N?u c?n c?ng ch?nh x?c t?n hi?u nhi?u, ph?i l?u ho?c t?i t?o ?i?n ?p sau nhi?u Stage 1 theo c?ng thu?t to?n MATLAB.
 
-## Dữ liệu và phép đo
+## Ch?y
 
-- **4.000 train / 500 validation / 500 test**, cùng ba scale **70%, 84%, 100%**.
-  Mẫu có vật thể chọn ngẫu nhiên một scale với xác suất bằng nhau; xác suất mẫu rỗng 10%.
-- Giữ hình trụ tròn, vuông, tam giác; vị trí/góc/độ dẫn độc lập theo mẫu, seed 20300000.
-  Scale áp dụng cho cả chiều cao và bán kính/cạnh, không phải tỷ lệ chia dataset.
-- **32 lần bơm dòng liền kề nội vòng**, điện cực đầu +1 mA, điện cực sau −1 mA.
-- Mỗi lần đo **14 cặp liên vòng ở mỗi góc 0°, 90°, 180°**: 42 × 32 = **1.344 số đo**.
-  Loại mọi cặp đo chứa điện cực bơm. Không đo nội vòng trong H_MULTI.
-- Điện áp từng kênh là `V_upper - V_lower`; đầu vào tái tạo là `DeltaV = vi - vh`.
-  Bơm vòng trên trước, vòng dưới sau; các nhóm đo theo thứ tự 0°, 90°, 180°.
-
-Chỉ số FEM giữ nguyên: **1–16 vòng dưới z=0.8, 17–32 vòng trên z=1.4**.
-Nhãn thí nghiệm E1–E16 thuộc vòng trên; `model/electrode_map.csv` ghi ánh xạ.
-`measurement_protocol.csv` dùng chỉ số FEM. Hàng đầu: bơm 17(+),18(−), đo 19−3.
-Tọa độ thực được kiểm tra trước khi tạo stimulation; cả ba nhóm đo dùng chung mỗi lần giải FEM.
-
-Nhiễu Stage 1: `sigma = relative*abs(vh) + 0.0001*max(abs(vh))`,
-`relative` lấy đều trong [0.001, 0.005]. JAC/GREIT nhận cùng dV nhiễu.
-Mạng vẫn nhận một kênh `jac_64.npy`, lưới 64³; kiến trúc và loss giữ nguyên.
-Mặc định batch 8, LR cố định 3e-4, tối đa 50 epoch, early stopping patience=10.
-Đặt `early_stopping_patience=0` nếu muốn đủ 50 epoch; chọn `best.pt` bằng validation.
-
-## Cài môi trường
-
-Cài Python 3.11 trở lên rồi tạo môi trường trên máy đích:
+T? th? m?c `model/`, c?i Python, PyTorch v? c?c ph? thu?c trong `stage2/requirements.txt`. ?i?u ch?nh ???ng d?n d? li?u/GPU trong `stage2/config_5000_cuda_50epochs.json` n?u c?n.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
-.\.venv\Scripts\python.exe -m pip install -r stage2/requirements.txt
-.\.venv\Scripts\python.exe -B -m stage2.train --check-environment
+python -B -m stage2.train --check-environment
+python -B -m stage2.train --train-only --no-animations
 ```
 
-Chọn wheel `cu126`, `cu128`, `cu130` hoặc `cpu` theo máy, theo
-[hướng dẫn PyTorch](https://pytorch.org/get-started/previous-versions/).
-Máy chỉ có CPU dùng wheel `cpu` và thêm `--device cpu` khi kiểm tra/chạy.
-Trên Linux thay `.venv/Scripts/python.exe` bằng `.venv/bin/python`.
-Không sao chép `.venv` giữa máy; cài lại từ `requirements.txt`.
+`--train-only` ki?m tra dataset raw ?? chu?n b?, hu?n luy?n ho?c ti?p t?c run h?p l?, suy lu?n t?p test v? xu?t b?o c?o. ?? t?o d? li?u m?i c?n MATLAB/EIDORS, d?ng `--pipeline --eidors-startup 'D:/duong-dan-eidors/startup.m'`; ho?c `--prepare-only` ?? ch? t?o d? li?u. Sinh d? li?u m?i kh?ng t? ??m b?o c?ng mesh v?i m? h?nh ch?nh. Ch?y th? pipeline b?ng `--pipeline --smoke --no-animations`. C? th? gi?m `--batch-size` khi thi?u VRAM. B?o c?o 3D g?m ground truth, d? ?o?n, TP/FP/FN; kh?ng c? ?nh JAC.
 
-Sinh dữ liệu cần MATLAB và [EIDORS kèm Netgen](https://eidors3d.sourceforge.net/download.shtml).
-Đưa MATLAB `bin` vào PATH và thay đường dẫn ví dụ bằng file thật:
-
-```powershell
-$env:EIDORS_STARTUP = 'D:/Apps/eidors/eidors/startup.m'
-.\.venv\Scripts\python.exe -B -m stage2.train --check-environment --require-matlab
-matlab -wait -batch "addpath('dataset'); check_environment;"
-```
-
-Trên Linux bỏ `-wait`. Có thể truyền `--eidors-startup` trực tiếp khi chạy pipeline.
-
-## Chạy pipeline
-
-Chạy thử **5 mẫu [3,1,1], 1 epoch**, mạng nhỏ base_channels=2 trước:
-
-```powershell
-.\.venv\Scripts\python.exe -B -m stage2.train --pipeline --smoke --no-animations
-```
-
-Smoke dùng dataset/run có hậu tố `_smoke`. Bước FEM/toán tử vẫn dùng hình học thật.
-Sau khi smoke thành công, chạy bộ 5.000 mẫu:
-
-```powershell
-.\.venv\Scripts\python.exe -B -m stage2.train --pipeline
-```
-
-Hoặc chuẩn bị dữ liệu trên máy MATLAB, rồi sao chép project và toàn bộ dataset sang máy GPU:
-
-```powershell
-.\.venv\Scripts\python.exe -B -m stage2.train --prepare-only
-.\.venv\Scripts\python.exe -B -m stage2.train --train-only
-```
-
-`--prepare-only` không yêu cầu CUDA. `--train-only` kiểm tra dữ liệu đã có đầy đủ
-Stage 1, train/resume, dự đoán test và xuất báo cáo; **máy train không cần MATLAB**.
-Nếu chỉ sao chép code thì cần sinh dataset trước.
-
-GPU ít VRAM có thể thêm `--batch-size 2`. Override được ghi vào `effective_config.json`
-trong thư mục kết quả; chạy lại dùng cùng lệnh. Khi thay giao thức/scale/hyperparameter,
-dùng `data_root`/`output_dir` mới phù hợp, không dùng chung cache hoặc checkpoint.
-Normalization chỉ fit trên train; chạy lại pipeline tiếp tục từ `last.pt` khi hợp lệ.
-
-Muốn chỉ chạy vòng huấn luyện trên dữ liệu có sẵn, dùng `python -B -m stage2.train`
-không có cờ pipeline; resume trực tiếp bằng `--resume đường/dẫn/last.pt`.
-Trong chế độ trực tiếp, `--smoke` chỉ chạy một batch train/val và cần `--output-dir` riêng.
-
-## Đầu ra và dung lượng
-
-```text
-dataset/dataset_eit_H_MULTI_5000/
-  model/config.json, forward_model.mat, measurement_protocol.csv, electrode_map.csv
-  model/jac_stage1.mat, greit_stage1.mat, stage1_config.json
-  manifest.csv
-  train|val|test/sample_XXXXXX/
-    voltages_1344.csv, voltages_clean_1344.csv, measurements.mat
-    binary_model.npy, ideal_model.npy, metadata.json
-    jac_64.npy, greit_64.npy, input_2ch.npy
-stage2/runs/eit_H_MULTI_5000_cuda/
-  environment.json, status.json, logs/
-  training/best.pt, last.pt, history.csv, normalization.json
-  results/test_predictions/, report_3d/
-```
-
-Riêng NPY khoảng **23,59 GB (21,97 GiB)**; dự trù **30–40 GB** ban đầu cho dữ liệu
-và kết quả, chưa phải giới hạn cứng. FEM/toán tử, báo cáo và môi trường cần thêm dung lượng.
-Scale nhỏ không giảm kích thước file vì lưới vẫn là 64³. Thời gian train cần đo trên GPU đích.
-
-Theo dõi bằng `python -B -m stage2.watch_progress --once`.
-Báo cáo: `stage2/runs/eit_H_MULTI_5000_cuda/results/report_3d/index.html`.
-
-## Đổi giao thức hoặc trích nhóm góc
-
-Không cần các file experiment riêng: sửa `dataset.protocol_id` trong JSON chính
-và chọn đường dẫn dataset/run tương ứng. `H_V0`, `H_D90`, `H_D180` có 448 số đo;
-`H_V0_D90`, `H_V0_D180`, `H_D90_D180` có 896; `H_MULTI` có 1.344;
-`BASELINE` có 864. Với `CUSTOM`, thêm `dataset.meas_offsets`, ví dụ `[0,2]`.
-Góc và số đo được suy ra từ giao thức, không cần khai báo lặp lại trong JSON.
-
-Trích điện áp từ H_MULTI mà không sinh lại hình học, trong MATLAB:
-
-```matlab
-addpath('dataset','stage1');
-c = eit_config();
-c.protocol_id = 'H_V0_D180';
-c.subset_source = fullfile(pwd,'dataset','dataset_eit_H_MULTI_5000');
-c.output_root = fullfile(pwd,'dataset','dataset_eit_H_V0_D180_5000');
-generate_5000([],c);
-```
-
-Đích phải là thư mục mới. Hàm giữ mesh, sample ID, seed, nhãn và hình học từ nguồn,
-chọn đúng hàng điện áp rồi **tính lại JAC/GREIT**. Sau đó cập nhật JSON theo dataset đích.
-BASELINE chứa phép đo nội vòng nên cần sinh lại điện áp, không trích được từ H_MULTI.
-Để dùng cùng mesh khi sinh lại, đặt `c.reference_model` tới `model/forward_model.mat` nguồn.
-Giữ cùng split giữa các phương thức đo; không chia phiên bản của cùng vật thể sang tập khác.
-
-## Kiểm thử
-
-```powershell
-.\.venv\Scripts\python.exe -B -m unittest discover -s stage2/tests -v
-matlab -wait -batch "results=runtests('dataset/tests'); assertSuccess(results);"
-```
-
-Kiểm thử bao gồm dấu/số lượng kênh, loại điện cực bơm, thứ tự vòng, trích nhóm góc,
-CLI và train/checkpoint/inference trên mảng giả lập. Chúng không thay thế smoke
-FEM/JAC/GREIT thật hoặc benchmark CUDA trên máy đích.
-
-Xem thêm [Stage 1](stage1/README.md) và [Stage 2](stage2/README.md).
+Ki?m tra ri?ng m?ng tr?c ti?p: `python -B -m unittest discover -s stage2/tests -p test_direct_voltage.py -v`. C?c ki?m th? c? cho pipeline JAC v?n l? ki?m th? l?ch s? v? c?n c?p nh?t tr??c khi d?ng ?? ki?m tra to?n b? nh?nh n?y. C?n ch?y smoke tr?n m?y c? ?? PyTorch v? d? li?u th?c tr??c khi hu?n luy?n ??y ??.
