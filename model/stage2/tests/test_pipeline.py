@@ -1,10 +1,12 @@
 """Run: python -m unittest discover -s stage2/tests -v."""
 
 import csv
+import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -15,9 +17,11 @@ from stage2.engine import (load_checkpoint, random_state, restore_random_state,
                            save_checkpoint, seed_everything, segmentation_loss)
 from stage2.evaluate import segmentation_metrics, summarize
 from stage2.model import ResidualUNet3D
+from stage2 import train, evaluate
+from stage2.train import run_pipeline
 
 
-ROOT = Path(__file__).resolve().parents[2] / "dataset/dataset_eit_2ring16_5000"
+ROOT = Path(__file__).resolve().parents[2] / "dataset/dataset_eit_H_MULTI_5000"
 
 
 class MetricsTests(unittest.TestCase):
@@ -153,5 +157,127 @@ class ModelTests(unittest.TestCase):
                 torch.testing.assert_close(p, q, rtol=0, atol=0)
 
 
-if __name__ == "__main__":
+class RunnerModeTests(unittest.TestCase):
+    def test_pipeline_cli_smoke_preserves_config_and_uses_isolated_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = json.loads(train.CONFIG.read_text(encoding='utf-8'))
+            original.update(data_root='dataset', output_dir='run/training')
+            filename = root/'config.json'
+            filename.write_text(json.dumps(original))
+            with patch('sys.argv', ['train', '--config', str(filename), '--pipeline',
+                                    '--smoke', '--device', 'cpu', '--no-animations']), \
+                    patch.object(train, 'run_pipeline') as pipeline, \
+                    patch.object(train, 'train_model') as direct_train:
+                train.main()
+                direct_train.assert_not_called()
+                effective = json.loads(pipeline.call_args.args[1].read_text())
+                self.assertEqual(effective['dataset']['split_counts'], [3, 1, 1])
+                self.assertEqual(effective['epochs'], 1)
+                self.assertEqual(effective['model']['base_channels'], 2)
+                self.assertEqual(effective['device'], 'cpu')
+                self.assertEqual(Path(effective['data_root']), root/'dataset_smoke')
+                self.assertEqual(Path(effective['output_dir']), root/'run_smoke/training')
+                self.assertTrue(pipeline.call_args.kwargs['no_animations'])
+            self.assertEqual(json.loads(filename.read_text()), original)
+
+    def test_train_only_requires_prepared_data_without_starting_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            config=dict(data_root='dataset',output_dir='run/training',device='cpu',seed=42)
+            filename=root/'config.json'; filename.write_text(json.dumps(config))
+            with patch('stage2.train.subprocess.run') as subprocess_run:
+                with self.assertRaisesRegex(FileNotFoundError,'fully prepared'):
+                    run_pipeline(None,filename,train_only=True)
+                subprocess_run.assert_not_called()
+
+    def test_prepare_only_validates_existing_data_without_cuda_or_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            model=root/'dataset/model'; model.mkdir(parents=True)
+            # Single-angle vectors use the scalar encoding produced by MATLAB.
+            dataset=dict(split_counts=[4000,500,500],protocol_id='H_V0',meas_offsets=[0],meas_angles=[0])
+            (model/'config.json').write_text(json.dumps(dict(dataset,seed=42,meas_offsets=0,meas_angles=0)))
+            (model/'stage1_config.json').write_text('{}')
+            config=dict(data_root='dataset',output_dir='run/training',device='cuda:0',seed=42,dataset=dataset)
+            filename=root/'config.json'; filename.write_text(json.dumps(config))
+            summary=dict(samples=5000,splits=dict(train=4000,val=500,test=500))
+            def validate(command,**kwargs):
+                self.assertIn('dataset/inspect_eit_dataset.py',command)
+                kwargs['stdout'].write(json.dumps(summary).encode())
+            with patch('stage2.train.check_environment',return_value={}) as environment, \
+                 patch('stage2.train.subprocess.run',side_effect=validate) as process, \
+                 patch('stage2.train.read_progress') as checkpoint:
+                run_pipeline(None,filename,prepare_only=True)
+                self.assertFalse(environment.call_args.kwargs['training'])
+                self.assertFalse(environment.call_args.kwargs['require_matlab'])
+                self.assertEqual(process.call_count,1)
+                checkpoint.assert_not_called()
+            status=json.loads((root/'run/status.json').read_text())
+            self.assertEqual(status['phase'],'data_ready')
+
+    def test_existing_protocol_mismatch_blocks_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); model=root/'dataset/model'; model.mkdir(parents=True)
+            (model/'config.json').write_text(json.dumps(dict(seed=42,protocol_id='BASELINE')))
+            (model/'stage1_config.json').write_text('{}')
+            config=dict(data_root='dataset',output_dir='run/training',device='cpu',seed=42,
+                        dataset=dict(protocol_id='H_MULTI'))
+            filename=root/'config.json'; filename.write_text(json.dumps(config))
+            with patch('stage2.train.check_environment',return_value={}), \
+                 patch('stage2.train.subprocess.run') as process:
+                with self.assertRaisesRegex(ValueError,'protocol_id'):
+                    run_pipeline(None,filename,train_only=True)
+                process.assert_not_called()
+
+
+class TrainingSmokeTests(unittest.TestCase):
+    def test_train_checkpoint_and_inference_with_h_multi_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data, output = root/'dataset', root/'training'
+            (data/'model').mkdir(parents=True)
+            config = json.loads((Path(__file__).parents[1]/'config_5000_cuda_50epochs.json').read_text())
+            generation = dict(config['dataset'], grid_size=[64]*3, radius=.5, height=2,
+                              measurement_count=1344)
+            (data/'model/config.json').write_text(json.dumps(generation))
+            np.save(data/'model/tank_mask.npy',np.ones((64,64,64),dtype=np.uint8))
+            rows = []
+            for i,split in enumerate(('train','val','test')):
+                sid = f'sample_{i+1:06d}'
+                folder = data/split/sid
+                folder.mkdir(parents=True)
+                mask = np.zeros((64,64,64),dtype=np.uint8)
+                mask[20+i:28+i,25:33,25:39]=1
+                np.save(folder/'binary_model.npy',mask)
+                np.save(folder/'jac_64.npy',mask.astype(np.float32)*-.3)
+                (folder/'metadata.json').write_text(json.dumps(dict(sample_id=sid,split=split,
+                    axes='x,y,z',group_id=f'geometry:{sid}',measurement_count=1344)))
+                rows.append(dict(sample_id=sid,split=split))
+            with (data/'manifest.csv').open('w',newline='') as handle:
+                writer=csv.DictWriter(handle,fieldnames=['sample_id','split'])
+                writer.writeheader(); writer.writerows(rows)
+            config.update(data_root=str(data),output_dir=str(output),device='cpu',amp=False,
+                          batch_size=1,epochs=1,cpu_threads=2,early_stopping_patience=0)
+            config['model']['base_channels']=2
+            filename = root/'config.json'
+            filename.write_text(json.dumps(config))
+            with patch('sys.argv',['train','--config',str(filename)]):
+                train.main()
+            checkpoint=load_checkpoint(output/'best.pt')
+            self.assertEqual(checkpoint['grid']['shape'],[64]*3)
+            self.assertEqual(checkpoint['normalization']['sample_ids'],['sample_000001'])
+            self.assertEqual(checkpoint['epoch'],1)
+            predictions=root/'predictions'
+            with patch('sys.argv',['evaluate','infer','--checkpoint',str(output/'best.pt'),
+                       '--data-root',str(data),'--split','test','--output-dir',str(predictions),
+                       '--device','cpu','--cpu-threads','2','--no-plots']):
+                evaluate.main()
+            mask=np.load(predictions/'sample_000003/prediction_mask.npy')
+            self.assertEqual(mask.shape,(64,64,64))
+            self.assertTrue(set(np.unique(mask)).issubset({0,1}))
+            self.assertTrue((predictions/'summary.json').is_file())
+
+
+if __name__ == '__main__':
     unittest.main()

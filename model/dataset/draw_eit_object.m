@@ -2,6 +2,7 @@ function [g,inside,mask,ideal,scale,bin,group] = draw_eit_object(split,n,sid,c,c
 scale = 1; bin = 'legacy'; group = ['sample:',sid];
 shape = 1+mod(n-1,3);
 modern = isfield(c,'size_policy') && strcmp(c.size_policy,'large_train_multiscale_test');
+discrete = isfield(c,'size_policy') && strcmp(c.size_policy,'discrete_scales');
 if modern && strcmp(split,'test')
     count = numel(c.test_scales);
     families = 3*c.test_groups_per_shape;
@@ -34,9 +35,15 @@ if modern && strcmp(split,'test')
 elseif rand < c.empty_probability
     shape = 0;
 end
-if modern && shape > 0
-    scale = uniform(c.large_scale_range);
-    bin = 'large';
+if (modern || discrete) && shape > 0
+    if discrete
+        % Independent geometry in every split; each size is equally likely.
+        scale = c.size_scales(randi(numel(c.size_scales)));
+        bin = sprintf('scale_%03d',round(100*scale));
+    else
+        scale = uniform(c.large_scale_range);
+        bin = 'large';
+    end
     for name = {'object_height_range','circle_radius_range','square_side_range','triangle_side_range'}
         c.(name{1}) = repmat(scale*c.(name{1})(2),1,2);
     end

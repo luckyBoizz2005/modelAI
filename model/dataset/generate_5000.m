@@ -11,6 +11,11 @@ addpath(dataset_dir, fullfile(project_root, 'stage1'));
 if nargin < 2
     c = eit_config();
 end
+c = eit_config(c);
+if isfield(c,'subset_source') && ~isempty(c.subset_source)
+    subset_eit_dataset(c.subset_source,c.output_root,c.protocol_id,c.build_stage1);
+    return;
+end
 if nargin >= 1 && ~isempty(eidors_startup_file)
     c.eidors_startup = eidors_startup_file;
 end
@@ -47,7 +52,11 @@ elseif isempty(c.reference_model)
     end
 else
     reference_root = fileparts(fileparts(c.reference_model));
-    build_stage1(c.output_root, reference_root);
+    if isfield(c,'protocol_id')
+        build_stage1(c.output_root); % Never import operators from another protocol.
+    else
+        build_stage1(c.output_root, reference_root);
+    end
 end
 end
 
@@ -72,7 +81,9 @@ if isfolder(c.output_root)
     end
     assert(isequal(string(saved.split_names(:)),string(c.split_names(:))), ...
         'Cannot resume with changed split names.');
-    fields = {'include_inter_ring','size_policy','large_scale_range','test_scales', ...
+    fields = {'protocol_id','meas_offsets','meas_angles','electrode_order', ...
+        'experiment_label_order','n_measurements','n_stimulations', ...
+        'include_inter_ring','size_policy','size_scales','large_scale_range','test_scales', ...
         'test_groups_per_shape','stage1_noise_relative_range', ...
         'stage1_noise_floor_fraction','stage1_noise_seed_offset'};
     for k = 1:numel(fields)
@@ -87,6 +98,11 @@ end
 assert(numel(c.split_names) == numel(c.split_counts));
 assert(all(c.split_counts >= 1));
 assert(c.object_height_range(2) < diff(c.ring_z) - 2*c.ring_margin);
+if isfield(c,'size_policy') && strcmp(c.size_policy,'discrete_scales')
+    assert(isvector(c.size_scales) && ~isempty(c.size_scales) && ...
+        all(isfinite(c.size_scales)) && all(c.size_scales>0 & c.size_scales<=1) && ...
+        all(diff(c.size_scales)>0), 'size_scales must be increasing values in (0,1].');
+end
 if isfield(c,'size_policy') && strcmp(c.size_policy,'large_train_multiscale_test')
     assert(numel(c.large_scale_range)==2 && all(diff(c.large_scale_range)>=0) && ...
         c.large_scale_range(1)>0 && c.large_scale_range(2)<=1);
@@ -114,21 +130,21 @@ if ~isempty(c.reference_model)
             'Reference FEM model differs in %s',name);
     end
     fmdl = base.fmdl; vh = base.vh;
-    [expected_stim,~] = make_eit_protocol(c);
-    assert(numel(fmdl.stimulation)==numel(expected_stim),'Reference protocol mismatch.');
-    for k = 1:numel(expected_stim)
-        assert(isequal(fmdl.stimulation(k).stim_pattern,expected_stim(k).stim_pattern) && ...
-            isequal(fmdl.stimulation(k).meas_pattern,expected_stim(k).meas_pattern), ...
-            'Reference protocol mismatch. Set c.reference_model = [].');
-    end
-    elem_centres = base.elem_centres;
-    x = base.x; y = base.y; z = base.z;
-    voxel_element = base.voxel_element; tank_mask = base.tank_mask;
-    protocol = base.protocol;
     centres = zeros(2*c.n_per_ring,3);
     for e = 1:2*c.n_per_ring
         centres(e,:) = mean(fmdl.nodes(fmdl.electrode(e).nodes,:),1);
     end
+    [c,expected_stim,protocol,electrode_map] = eit_config(c,centres);
+    % Reuse identical mesh, not old voltages/operators when protocol changes.
+    same_protocol = isequal(fmdl.stimulation,expected_stim);
+    fmdl.stimulation = expected_stim;
+    if isfield(fmdl,'meas_select'), fmdl = rmfield(fmdl,'meas_select'); end
+    if ~same_protocol
+        vh = fwd_solve(mk_image(fmdl,c.sigma_background));
+    end
+    elem_centres = base.elem_centres;
+    x = base.x; y = base.y; z = base.z;
+    voxel_element = base.voxel_element; tank_mask = base.tank_mask;
     [xx,yy,zz] = ndgrid(x,y,z);
     points = [xx(:),yy(:),zz(:)];
     fprintf('Reusing identical fixed FEM mesh and voxel mapping: %s\n',c.reference_model);
@@ -149,7 +165,7 @@ else
     end
     expected_z = [repmat(c.ring_z(1),c.n_per_ring,1); repmat(c.ring_z(2),c.n_per_ring,1)];
     assert(max(abs(centres(:,3)-expected_z)) < 0.03, 'Electrode ring ordering mismatch.');
-    [stim, protocol] = make_eit_protocol(c);
+    [c,stim,protocol,electrode_map] = eit_config(c,centres);
     fmdl.stimulation = stim;
     if isfield(fmdl, 'meas_select')
         fmdl = rmfield(fmdl, 'meas_select');
@@ -184,6 +200,8 @@ else
 end
 img_ref = mk_image(fmdl,c.sigma_background);
 c.measurement_count = numel(vh.meas);
+assert(c.measurement_count==height(protocol) && all(isfinite(vh.meas)));
+if isfield(c,'n_measurements'), assert(c.measurement_count==c.n_measurements); end
 voltage_file = sprintf('voltages_%d.csv',c.measurement_count);
 clean_file = sprintf('voltages_clean_%d.csv',c.measurement_count);
 save(fullfile(model_dir,'forward_model.mat'),'fmdl','vh','c', ...
@@ -191,6 +209,7 @@ save(fullfile(model_dir,'forward_model.mat'),'fmdl','vh','c', ...
 writematrix(vh.meas,fullfile(model_dir,'reference_voltage.csv'));
 writetable(protocol,fullfile(model_dir,'measurement_protocol.csv'));
 writematrix(centres,fullfile(model_dir,'electrode_centres_xyz.csv'));
+writetable(electrode_map,fullfile(model_dir,'electrode_map.csv'));
 write_npy_eit(fullfile(model_dir,'tank_mask.npy'),uint8(tank_mask));
 write_json(fullfile(model_dir,'config.json'),c);
 save(fullfile(model_dir,'grid.mat'),'x','y','z','-v7');
@@ -273,45 +292,74 @@ closer = onCleanup(@() fclose(fid));
 fprintf(fid,'%s',jsonencode(value));
 end
 
-function [stim,t] = make_eit_protocol(c)
-% Adjacent current injection in each ring, plus optional vertical voltages.
-% Lower ring: 1..N; upper ring: N+1..2N. No voltage uses a drive electrode.
-n = c.n_per_ring;
-assert(n >= 4 && n == floor(n));
-cross_ring = isfield(c,'include_inter_ring') && c.include_inter_ring;
-per_drive = n-3 + cross_ring*(n-2);
-stim = repmat(struct('stimulation','Amp','stim_pattern',[], 'meas_pattern',[]),2*n,1);
-rows = zeros(2*n*per_drive,7);
-p = 0;
-for ring = 1:2
-    offset = n*(ring-1);
-    for k = 1:n
-        q = offset+k;
-        minus = offset+k;
-        plus = offset+mod(k,n)+1;
-        pairs = zeros(0,2);
-        for a = 1:n
-            pair = offset+[a, mod(a,n)+1];
-            if ~any(ismember(pair,[plus,minus]))
-                pairs(end+1,:) = pair; %#ok<AGROW>
-            end
-        end
-        if cross_ring
-            for a = 1:n
-                pair = [a,a+n];
-                if ~any(ismember(pair,[plus,minus]))
-                    pairs(end+1,:) = pair; %#ok<AGROW>
-                end
-            end
-        end
-        assert(size(pairs,1)==per_drive);
-        stim(q).stim_pattern = sparse([plus,minus],[1,1],[c.current,-c.current],2*n,1);
-        stim(q).meas_pattern = sparse([(1:per_drive)';(1:per_drive)'], ...
-            [pairs(:,1);pairs(:,2)],[ones(per_drive,1);-ones(per_drive,1)],per_drive,2*n);
-        rows(p+(1:per_drive),:) = [(p+(1:per_drive))',repmat([ring,q,plus,minus],per_drive,1),pairs];
-        p = p+per_drive;
-    end
+function subset_eit_dataset(source_root, output_root, protocol_id, build_images)
+% Extract angle channels exactly; retain FEM, sample IDs, labels and geometry.
+% Rebuild JAC/GREIT for the subset. Never slice reconstructed images.
+if nargin<4, build_images = true; end
+project = fileparts(fileparts(mfilename('fullpath')));
+addpath(fullfile(project,'dataset'),fullfile(project,'stage1'));
+assert(~isfolder(output_root),'Subset output must be a NEW directory.');
+s = load(fullfile(source_root,'model','forward_model.mat'));
+assert(isfield(s.c,'protocol_id') && ~strcmp(s.c.protocol_id,'BASELINE'), ...
+    'Source must use inter-ring angle measurements.');
+assert(~strcmp(protocol_id,'BASELINE'),'BASELINE contains intra-ring data; regenerate voltages.');
+c = s.c;
+c.protocol_id = protocol_id;
+c = eit_config(c);
+c.output_root = output_root;
+c.reference_model = [];
+c.build_stage1 = build_images;
+[c,stim,protocol] = eit_config(c);
+[~,~,source_protocol] = eit_config(s.c);
+assert(isequal(s.protocol,source_protocol),'Source protocol manifest mismatch.');
+columns = {'stimulation','inject_plus','inject_minus','measure_plus','measure_minus','offset'};
+[present,selected] = ismember(protocol{:,columns},source_protocol{:,columns},'rows');
+assert(all(present) && numel(unique(selected))==height(protocol), ...
+    'Requested angles are not contained in source dataset.');
+c.measurement_count = height(protocol);
+c.subset_source = char(source_root);
+c.subset_indices = selected'; % MATLAB 1-based source vector indices.
+s.c = c;
+s.fmdl.stimulation = stim;
+if isfield(s.fmdl,'meas_select'), s.fmdl = rmfield(s.fmdl,'meas_select'); end
+s.vh.meas = s.vh.meas(selected);
+s.protocol = protocol;
+model_dir = fullfile(output_root,'model');
+mkdir(model_dir);
+save(fullfile(model_dir,'forward_model.mat'),'-struct','s','-v7.3');
+write_json(fullfile(model_dir,'config.json'),c);
+writematrix(s.vh.meas,fullfile(model_dir,'reference_voltage.csv'));
+writetable(protocol,fullfile(model_dir,'measurement_protocol.csv'));
+for name = {'tank_mask.npy','grid.mat','electrode_centres_xyz.csv','electrode_map.csv'}
+    copyfile(fullfile(source_root,'model',name{1}),fullfile(model_dir,name{1}));
 end
-t = array2table(rows,'VariableNames', ...
-    {'index','ring','stimulation','inject_plus','inject_minus','measure_plus','measure_minus'});
+manifest = readtable(fullfile(source_root,'manifest.csv'),'TextType','string', ...
+    'ReadVariableNames',true,'Delimiter',',','VariableNamingRule','preserve');
+source_count = height(source_protocol);
+for i=1:height(manifest)
+    relative = fullfile(char(manifest.split(i)),char(manifest.sample_id(i)));
+    from = fullfile(source_root,relative);
+    to = fullfile(output_root,relative);
+    assert(isfile(fullfile(from,'raw_complete.json')),'Incomplete source raw sample: %s',from);
+    mkdir(to);
+    m = load(fullfile(from,'measurements.mat'));
+    assert(numel(m.dV)==source_count && numel(m.dV_clean)==source_count && numel(m.vi)==source_count);
+    dV = m.dV(selected); dV_clean = m.dV_clean(selected); vi = m.vi(selected);
+    assert(all(isfinite([dV(:);dV_clean(:);vi(:)])));
+    save(fullfile(to,'measurements.mat'),'dV','dV_clean','vi','-v7');
+    writematrix(dV,fullfile(to,sprintf('voltages_%d.csv',c.measurement_count)));
+    writematrix(dV_clean,fullfile(to,sprintf('voltages_clean_%d.csv',c.measurement_count)));
+    for name = {'binary_model.npy','ideal_model.npy'}
+        copyfile(fullfile(from,name{1}),fullfile(to,name{1}));
+    end
+    meta = jsondecode(fileread(fullfile(from,'metadata.json')));
+    meta.measurement_count = c.measurement_count;
+    meta.noise_std = meta.noise_std(selected);
+    write_json(fullfile(to,'metadata.json'),meta);
+    write_json(fullfile(to,'raw_complete.json'), ...
+        struct('sample_id',meta.sample_id,'seed',meta.seed,'complete',true));
+    fprintf('Subset raw: %d/%d %s\n',i,height(manifest),relative);
+end
+copyfile(fullfile(source_root,'manifest.csv'),fullfile(output_root,'manifest.csv'));
+if build_images, build_stage1(output_root); end
 end

@@ -17,7 +17,16 @@ model_dir = fullfile(output_root, 'model');
 s = load(fullfile(model_dir, 'forward_model.mat'));
 config = s.c;
 config.output_root = output_root;
+if isfield(config,'protocol_id')
+    [~,expected_stim,expected_protocol] = eit_config(config);
+    assert(isequal(s.fmdl.stimulation,expected_stim) && ...
+        numel(s.vh.meas)==height(expected_protocol), ...
+        'Saved FEM protocol differs from dataset config. Regenerate raw data.');
+end
 if isempty(which('inv_solve'))
+    if ~isfile(config.eidors_startup) && isfile(getenv('EIDORS_STARTUP'))
+        config.eidors_startup = getenv('EIDORS_STARTUP');
+    end
     assert(isfile(config.eidors_startup), 'Set c.eidors_startup in the dataset configuration.');
     run(config.eidors_startup);
 end
@@ -167,7 +176,8 @@ mapping = struct('point_to_element', point_to_element, 'valid', valid);
 end
 
 function reconstruct_samples(root, s, c, jacobian, greit, mapping, use_cached_operators)
-samples = readtable(fullfile(root, 'manifest.csv'), 'TextType', 'string');
+samples = readtable(fullfile(root, 'manifest.csv'), 'TextType', 'string', ...
+    'ReadVariableNames',true,'Delimiter',',','VariableNamingRule','preserve');
 [xx, yy, zz] = ndgrid(s.x, s.y, s.z);
 voltage_reference = s.vh.meas;
 write_marker = isfield(s.c, 'require_completion_marker') && s.c.require_completion_marker;

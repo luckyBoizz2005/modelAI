@@ -214,7 +214,7 @@ def write_dashboard(job_dir, run_dir):
 def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    job_dir = root / "stage2/runs/eit_interring_15000_cuda"
+    job_dir = root / "stage2/runs/eit_H_MULTI_5000_cuda"
     parser.add_argument("--job-dir", type=Path, default=job_dir)
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--interval", type=float, default=15)

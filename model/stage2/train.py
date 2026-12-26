@@ -1,8 +1,15 @@
-"""Train/resume Stage 2. Run from the project root: python -m stage2.train."""
+"""Train Stage 2 or run the EIT pipeline from model/: python -m stage2.train."""
 
 import argparse
 import json
 import math
+import importlib
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +21,10 @@ from .engine import (EarlyStopping, load_checkpoint, random_state, resolve_devic
                      run_epoch, save_checkpoint, seed_everything)
 from .file_io import write_csv, write_json_atomic
 from .model import ResidualUNet3D
+from dataset.inspect_eit_dataset import canonical_protocol_value, expected_protocol
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = Path(__file__).with_name("config_5000_cuda_50epochs.json")
 
 
 def learning_rate_for_epoch(config, epoch):
@@ -40,7 +51,7 @@ def learning_rate_for_epoch(config, epoch):
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--config", type=Path, default=Path(__file__).with_name("config_5000_cuda_50epochs.json"))
+    p.add_argument("--config", type=Path, default=CONFIG)
     p.add_argument("--data-root", type=Path)
     p.add_argument("--output-dir", type=Path)
     source = p.add_mutually_exclusive_group()
@@ -56,12 +67,27 @@ def parse_args():
     p.add_argument("--cpu-threads", type=int)
     p.add_argument("--early-stopping-patience", type=int, help="epochs without improved val Dice; 0 disables")
     p.add_argument("--early-stopping-min-delta", type=float)
-    p.add_argument("--smoke", action="store_true", help="one real train batch and one validation batch; not a quality benchmark")
-    return p.parse_args()
+    p.add_argument("--smoke", action="store_true", help="pipeline: 5 samples/1 epoch; direct train: 1 batch per split")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--pipeline', action='store_true', help='Generate/validate, train, evaluate and export')
+    mode.add_argument('--prepare-only', action='store_true', help='Prepare/validate data without needing CUDA')
+    mode.add_argument('--train-only', action='store_true', help='Train/evaluate prepared data without MATLAB')
+    mode.add_argument('--check-environment', action='store_true', help='Check dependencies and the selected device')
+    p.add_argument('--eidors-startup', type=Path)
+    p.add_argument('--require-matlab', action='store_true', help='Also check MATLAB/EIDORS with --check-environment')
+    p.add_argument('--no-animations', action='store_true', help='Skip animated 3D reports in pipeline modes')
+    args = p.parse_args()
+    pipeline = args.pipeline or args.prepare_only or args.train_only
+    if pipeline and args.resume:
+        p.error('Pipeline modes resume last.pt automatically; use the original config/output directory')
+    if args.require_matlab and not args.check_environment:
+        p.error('--require-matlab requires --check-environment')
+    if not pipeline and not args.check_environment and (args.eidors_startup or args.no_animations):
+        p.error('--eidors-startup and --no-animations require a pipeline mode')
+    return args
 
 
-def main():
-    args = parse_args()
+def train_model(args):
     checkpoint = load_checkpoint(args.resume) if args.resume else None
     initialization = load_checkpoint(args.init_checkpoint) if args.init_checkpoint else None
     if checkpoint:
@@ -281,5 +307,210 @@ def main():
     print(f"Completed: best validation Dice={best:.6f}; checkpoint={output / 'best.pt'}", flush=True)
 
 
-if __name__ == "__main__":
+def check_environment(config, eidors_startup=None, *, require_matlab=False, training=True):
+    report = {'python': platform.python_version(), 'packages': {}}
+    for name in ('numpy', 'scipy', 'matplotlib', 'PIL', 'torch'):
+        try:
+            module = importlib.import_module(name)
+        except ImportError as error:
+            raise RuntimeError(f'Missing dependency {name}; install stage2/requirements.txt') from error
+        report['packages'][name] = module.__version__
+    import torch
+    if training:
+        from .engine import resolve_device
+        device = resolve_device(config['device'])
+        # Exercise allocation and a kernel rather than only testing driver visibility.
+        torch.ones(2, device=device).sum().item()
+        report['device'] = str(device)
+        if device.type == 'cuda':
+            report['gpu'] = torch.cuda.get_device_name(device)
+            report['vram_bytes'] = torch.cuda.get_device_properties(device).total_memory
+    report['torch_cuda_build'] = torch.version.cuda
+    dataset = config.get('dataset', {})
+    if dataset.get('protocol_id'):
+        rows = expected_protocol({'n_per_ring': 16, **dataset})
+        report.update(protocol=dataset['protocol_id'], measurements=len(rows),
+                      stimulations=len({r['stimulation'] for r in rows}))
+    if require_matlab:
+        startup = eidors_startup or os.environ.get('EIDORS_STARTUP')
+        if not startup or not Path(startup).is_file() or not shutil.which('matlab'):
+            raise RuntimeError('Generation needs MATLAB on PATH and --eidors-startup (or EIDORS_STARTUP). '
+                               'Training an already prepared dataset does not need MATLAB.')
+        report.update(matlab=shutil.which('matlab'), eidors_startup=str(Path(startup).resolve()))
+    return report
+
+
+def checkpoint_progress(path):
+    from .engine import load_checkpoint
+    checkpoint = load_checkpoint(path)
+    return checkpoint["epoch"], checkpoint["early_stopping_state"]
+
+
+def read_progress(path):
+    # Release PyTorch and the checkpoint before launching the training process.
+    with ProcessPoolExecutor(max_workers=1) as worker:
+        return worker.submit(checkpoint_progress, path).result()
+
+
+def run_pipeline(eidors_startup, config_path=CONFIG, init_checkpoint=None, *,
+                   prepare_only=False, train_only=False, no_animations=False):
+    config_path = Path(config_path).resolve()
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    data = (config_path.parent / config["data_root"]).resolve()
+    train = (config_path.parent / config["output_dir"]).resolve()
+    run = train.parent
+    logs = run / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    results = run / "results"
+    predictions = results / "test_predictions"
+    status_path = run / "status.json"
+    state = {"state": "running", "runner_pid": os.getpid(), "device": config["device"]}
+
+    def status(**values):
+        state.update(values)
+        write_json_atomic(status_path, state)
+
+    def step(phase, *command):
+        logfile = logs / f"{phase}.log"
+        status(phase=phase, log=str(logfile))
+        with logfile.open("ab" if phase in {"generation", "training"} else "wb") as log:
+            subprocess.run(list(map(str, command)), cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0, check=True)
+
+    def python_step(phase, *arguments):
+        step(phase, sys.executable, "-B", "-u", *arguments)
+
+    try:
+        status(phase="preflight")
+        needs_generation = not (data / "model/stage1_config.json").is_file()
+        if train_only and needs_generation:
+            raise FileNotFoundError('--train-only requires a fully prepared dataset with stage1_config.json')
+        environment = check_environment(config,eidors_startup,require_matlab=needs_generation,
+                                        training=not prepare_only)
+        write_json_atomic(run / "environment.json", environment)
+        if eidors_startup is None and os.environ.get('EIDORS_STARTUP'):
+            eidors_startup = Path(os.environ['EIDORS_STARTUP'])
+        saved_config = data / "model/config.json"
+        if saved_config.is_file():
+            saved = json.loads(saved_config.read_text(encoding="utf-8"))
+            for key, value in {"seed": config["seed"], **config.get("dataset", {})}.items():
+                if canonical_protocol_value(key,saved.get(key)) != canonical_protocol_value(key,value):
+                    raise ValueError(f"Existing dataset differs in {key}; use a new data_root/output_dir")
+        if not (data / "model/stage1_config.json").is_file():
+            matlab = shutil.which("matlab")
+            if not matlab or not eidors_startup or not eidors_startup.is_file():
+                raise FileNotFoundError("Provide --eidors-startup with an installed MATLAB and EIDORS")
+            startup = eidors_startup.resolve().as_posix().replace("'", "''")
+            overrides = dict(config.get("dataset", {}))
+            overrides.update(output_root=data.as_posix(), seed=config["seed"], build_stage1=True)
+            override_path = run / "generation_config.json"
+            write_json_atomic(override_path, overrides)
+            filename = override_path.as_posix().replace("'", "''")
+            batch = (f"addpath('dataset'); c=eit_config(); o=jsondecode(fileread('{filename}')); "
+                     "names=fieldnames(o); for k=1:numel(names), c.(names{k})=o.(names{k}); end; "
+                     "if isfield(o,'protocol_id'), c=eit_config(c); "
+                     "else, error('Set dataset.protocol_id in config_5000_cuda_50epochs.json.'); end; "
+                     f"c.reference_model=[]; generate_5000('{startup}',c);")
+            step("generation", matlab, *(["-wait"] if os.name == 'nt' else []), "-batch", batch)
+        validation = run / "dataset_validation.json"
+        python_step("dataset_validation", "dataset/inspect_eit_dataset.py", data, "--require-stage1")
+        summary = json.loads((logs / "dataset_validation.log").read_text(encoding="utf-8"))
+        expected = dict(zip(("train", "val", "test"), config.get("dataset", {}).get(
+            "split_counts", [4000, 500, 500])))
+        if summary["samples"] != sum(expected.values()) or summary["splits"] != expected:
+            raise ValueError("Unexpected dataset size or split counts")
+        write_json_atomic(validation, summary)
+        if prepare_only:
+            status(state="complete", phase="data_ready", samples=summary['samples'])
+            print(f'Dataset ready: {data}',flush=True)
+            return
+        last_path = train / "last.pt"
+        if not last_path.is_file():
+            initialization = ["--init-checkpoint", init_checkpoint] if init_checkpoint else []
+            python_step("training", "-m", "stage2.train", "--config", config_path, *initialization)
+        else:
+            epoch, stopping = read_progress(last_path)
+            if epoch < config["epochs"] and not stopping["stopped"]:
+                python_step("training", "-m", "stage2.train", "--resume", last_path, "--epochs", config["epochs"])
+        epoch, stopping = read_progress(last_path)
+        if epoch < config["epochs"] and not stopping["stopped"]:
+            raise RuntimeError("Training exited before reaching the epoch limit or early stopping")
+        status(completed_epochs=epoch, early_stopping=stopping)
+        python_step("test_inference", "-m", "stage2.evaluate", "infer", "--checkpoint", train / "best.pt",
+                    "--data-root", data, "--split", "test", "--device", config["device"], "--output-dir",
+                    predictions, "--no-plots", "--resume")
+        python_step("export_3d", "-m", "stage2.export_3d", "--data-root", data, "--prediction-root",
+                    predictions, "--run-dir", train, "--output-dir", results / "report_3d",
+                    *(["--no-animations"] if no_animations else []))
+        summary = json.loads((predictions / "summary.json").read_text(encoding="utf-8"))
+        status(state="complete", phase="complete", test_summary=summary)
+    except Exception as error:
+        status(state="failed", error=str(error))
+        raise
+
+
+def pipeline_main(args):
+    config = read_json(args.config)
+    overrides = {}
+    for key in ('epochs', 'batch_size', 'learning_rate', 'device', 'num_workers',
+                'cpu_threads', 'early_stopping_patience', 'early_stopping_min_delta'):
+        value = getattr(args, key)
+        if value is not None:
+            overrides[key] = value
+    if args.batch_size is not None and args.batch_size < 1:
+        raise ValueError('--batch-size must be positive')
+    if args.smoke or overrides or args.base_channels is not None or args.data_root or args.output_dir:
+        for key in ('data_root', 'output_dir'):
+            value = getattr(args, key)
+            config[key] = str(value.resolve() if value is not None else
+                              (args.config.resolve().parent/config[key]).resolve())
+        if args.smoke:
+            config['data_root'] += '_smoke'
+            parent = Path(config['output_dir']).parent
+            config['output_dir'] = str(parent.with_name(parent.name+'_smoke')/'training')
+            config['dataset']['split_counts'] = [3, 1, 1]
+            config.update(epochs=1, batch_size=1, early_stopping_patience=0)
+            config['model']['base_channels'] = 2
+        config.update(overrides)
+        if args.base_channels is not None:
+            config['model']['base_channels'] = args.base_channels
+        destination = Path(config['output_dir']).parent/'effective_config.json'
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() and read_json(destination) != config:
+            raise ValueError('Effective config changed; choose a new output_dir')
+        write_json_atomic(destination, config)
+        args.config = destination
+    run = (args.config.resolve().parent/config['output_dir']).resolve().parent
+    run.mkdir(parents=True, exist_ok=True)
+    with (run/'running.lock').open('a+b') as lock:
+        if os.name == 'nt':
+            import msvcrt
+            if lock.tell() == 0:
+                lock.write(b'0')
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_pipeline(args.eidors_startup, args.config, args.init_checkpoint,
+                     prepare_only=args.prepare_only, train_only=args.train_only,
+                     no_animations=args.no_animations)
+
+
+def main():
+    args = parse_args()
+    if args.check_environment:
+        config = read_json(args.config)
+        if args.device:
+            config['device'] = args.device
+        print(json.dumps(check_environment(config, args.eidors_startup,
+                                          require_matlab=args.require_matlab), indent=2))
+    elif args.pipeline or args.prepare_only or args.train_only:
+        pipeline_main(args)
+    else:
+        train_model(args)
+
+
+if __name__ == '__main__':
     main()

@@ -308,7 +308,7 @@ def main():
              "<img src='training_curves.png'><img src='comparison_3d.png'>",
              f"<p><a href='report.json'>Full metrics</a> / <a href='{prediction_link}/metrics.csv'>Per-sample CSV</a></p>"]
     lines.append("<p><a href='../results_3d.zip'>Download 3D results bundle</a></p>")
-    lines.append("<h2>Test by shape and size</h2><p>Sizes below the training range evaluate size generalization. "
+    lines.append("<h2>Test by shape and size</h2><p>Scores are grouped by object shape and size. "
                  "Empty controls are reported separately. Coordinates use model length units.</p>"
                  "<p><a href='metrics_by_shape_size.csv'>Grouped CSV</a> / "
                  "<a href='test_metrics_with_sizes.csv'>All test sizes and metrics</a></p>"

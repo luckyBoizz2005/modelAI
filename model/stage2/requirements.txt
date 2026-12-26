@@ -1,4 +1,7 @@
-numpy>=1.24
-torch>=2.3
-matplotlib>=3.8
-scipy>=1.10
+# Versions exercised in the CPU test environment. Install torch's CUDA wheel
+# separately from the official CUDA wheel index on the target machine.
+numpy==2.4.3
+scipy==1.17.1
+matplotlib==3.10.8
+pillow==12.1.1
+torch==2.10.0

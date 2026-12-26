@@ -11,6 +11,85 @@ from pathlib import Path
 
 import numpy as np
 
+PROTOCOLS = {
+    'H_V0': [0], 'H_D90': [4], 'H_D180': [8],
+    'H_V0_D90': [0, 4], 'H_V0_D180': [0, 8], 'H_D90_D180': [4, 8],
+    'H_MULTI': [0, 4, 8], 'BASELINE': [],
+}
+
+
+def canonical_protocol_value(key, value):
+    # MATLAB jsonencode represents a one-element numeric vector as a scalar.
+    if key in ('meas_offsets', 'meas_angles') and not isinstance(value, list):
+        return [value]
+    return value
+
+
+def protocol_settings(protocol_id='H_MULTI', offsets=None):
+    if offsets is not None:
+        offsets = canonical_protocol_value('meas_offsets', offsets)
+    if protocol_id == 'CUSTOM':
+        if offsets is None:
+            raise ValueError('CUSTOM requires meas_offsets')
+    elif protocol_id in PROTOCOLS:
+        expected = PROTOCOLS[protocol_id]
+        if offsets is not None and list(offsets) != expected:
+            raise ValueError('meas_offsets disagree with protocol_id')
+        offsets = expected
+    else:
+        raise ValueError(f'Unknown protocol_id: {protocol_id}')
+    offsets = list(offsets)
+    if (any(type(x) is not int or not 0 <= x < 16 for x in offsets)
+            or len(set(offsets)) != len(offsets)
+            or (not offsets and protocol_id != 'BASELINE')):
+        raise ValueError('Offsets must be distinct integers in [0,15]')
+    return dict(protocol_id=protocol_id, meas_offsets=offsets,
+                meas_angles=[x*22.5 for x in offsets], n_electrodes=32,
+                n_rings=2, n_electrodes_per_ring=16, n_stimulations=32,
+                n_measurements=864 if protocol_id == 'BASELINE' else 448*len(offsets),
+                electrode_order='lower_then_upper', experiment_label_order='upper_then_lower')
+
+
+def expected_protocol(config):
+    n = config['n_per_ring']
+    protocol_id = config.get('protocol_id')
+    if protocol_id:
+        if n != 16:
+            raise ValueError('Experiment protocols require 16 electrodes per ring')
+        settings = protocol_settings(protocol_id, config.get('meas_offsets'))
+        for key, value in settings.items():
+            if key in config and canonical_protocol_value(key,config[key]) != value:
+                raise ValueError(f'Protocol setting mismatch: {key}')
+    rows = []
+    modern = protocol_id and protocol_id != 'BASELINE'
+    for drive in range(2*n):
+        position, k = divmod(drive, n)
+        ring = 1-position if modern else position  # zero-based physical ring
+        first, second = ring*n+k+1, ring*n+(k+1) % n+1
+        plus, minus = (first, second) if modern else (second, first)
+        groups = []
+        if modern:
+            for offset in settings['meas_offsets']:
+                groups.append((offset, [(n+j+1, (j+offset) % n+1) for j in range(n)]))
+        else:
+            pairs = [(ring*n+a, ring*n+a % n+1) for a in range(1, n+1)]
+            if config.get('include_inter_ring', False) or protocol_id == 'BASELINE':
+                pairs += [(a, a+n) for a in range(1, n+1)]
+            groups.append((None, pairs))
+        within_drive = 0
+        for offset, pairs in groups:
+            valid = [p for p in pairs if set(p).isdisjoint((plus, minus))]
+            for within_angle, (a, b) in enumerate(valid, 1):
+                within_drive += 1
+                row = dict(index=len(rows)+1, ring=ring+1, stimulation=drive+1,
+                           inject_plus=plus, inject_minus=minus, measure_plus=a, measure_minus=b)
+                if modern:
+                    row.update(angle_deg=offset*360/n, offset=offset,
+                               measurement_in_stimulation=within_drive,
+                               measurement_in_angle=within_angle)
+                rows.append(row)
+    return rows
+
 
 def ideal_geometry(config, geometry):
     axes = []
@@ -43,24 +122,11 @@ def ideal_geometry(config, geometry):
 
 
 def validate_protocol(protocol, config):
-    n = config['n_per_ring']
-    cross = config.get('include_inter_ring', False)
-    per_drive = n - 3 + (n - 2 if cross else 0)
-    assert len(protocol) == 2*n*per_drive
-    for drive in range(2*n):
-        ring, k = divmod(drive, n)
-        minus, plus = ring*n+k+1, ring*n+(k+1) % n+1
-        pairs = [(ring*n+a, ring*n+a % n+1) for a in range(1, n+1)]
-        if cross:
-            pairs += [(a, a+n) for a in range(1, n+1)]
-        pairs = [pair for pair in pairs if set(pair).isdisjoint({plus, minus})]
-        block = protocol[drive*per_drive:(drive+1)*per_drive]
-        assert len(pairs) == len(block) == per_drive
-        for j, (row, pair) in enumerate(zip(block, pairs)):
-            expected = (drive*per_drive+j+1, ring+1, drive+1, plus, minus, *pair)
-            actual = tuple(int(row[key]) for key in ('index', 'ring', 'stimulation',
-                           'inject_plus', 'inject_minus', 'measure_plus', 'measure_minus'))
-            assert actual == expected, f'Protocol mismatch at row {expected[0]}'
+    expected = expected_protocol(config)
+    assert len(protocol) == len(expected), 'Unexpected number of voltage measurements'
+    for row, reference in zip(protocol, expected):
+        for key, value in reference.items():
+            assert float(row[key]) == value, f'Protocol mismatch at row {reference["index"]}: {key}'
 
 
 def validate_size_metadata(meta, config, families):
@@ -68,7 +134,11 @@ def validate_size_metadata(meta, config, families):
     if g['kind'] == 'empty':
         assert scale == 0 and meta['size_bin'] == 'empty'
         return
-    if meta['split'] in ('train', 'val'):
+    if config.get('size_policy') == 'discrete_scales':
+        assert meta['split'] in ('train', 'val', 'test')
+        assert scale in config['size_scales'], 'Unexpected discrete object size'
+        assert meta['size_bin'] == f'scale_{round(100*scale):03d}'
+    elif meta['split'] in ('train', 'val'):
         lo, hi = config['large_scale_range']
         assert lo <= scale <= hi and meta['size_bin'] == 'large'
     else:
@@ -91,7 +161,7 @@ def inspect(root, require_stage1=False, preview=False, *, preview_3d=False, frac
     config = json.loads((root / 'model/config.json').read_text())
     size = tuple(config['grid_size'])
     reference = np.loadtxt(root / 'model/reference_voltage.csv', delimiter=',', ndmin=2)
-    count = int(config.get('measurement_count', 416))
+    count = int(config.get('measurement_count', len(expected_protocol(config))))
     assert reference.shape == (count, 1) and np.isfinite(reference).all()
     reference = reference[:, 0]
     tank = np.load(root / 'model/tank_mask.npy').astype(bool)
@@ -120,7 +190,9 @@ def inspect(root, require_stage1=False, preview=False, *, preview_3d=False, frac
         p = root / r['split'] / sid
         meta = json.loads((p / 'metadata.json').read_text())
         assert meta['sample_id'] == sid and meta['split'] == r['split']
-        if config.get('size_policy') == 'large_train_multiscale_test':
+        if 'protocol_id' in config:
+            assert meta['measurement_count'] == count
+        if config.get('size_policy') in ('large_train_multiscale_test', 'discrete_scales'):
             validate_size_metadata(meta, config, families)
             key = f"{r['split']}/{meta['geometry']['kind']}/{meta['size_bin']}"
             size_counts[key] = size_counts.get(key, 0) + 1
