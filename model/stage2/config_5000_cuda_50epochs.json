@@ -19,7 +19,7 @@
   "input_filename": "jac_64.npy",
   "label_filename": "binary_model.npy",
   "model": {"in_channels": 1, "out_channels": 2, "base_channels": 16},
-  "batch_size": 2,
+  "batch_size": 8,
   "epochs": 50,
   "learning_rate": 0.0003,
   "learning_rate_schedule": [

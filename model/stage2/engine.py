@@ -1,5 +1,5 @@
 """Loss, epoch execution, portable checkpoints and reproducible random state."""
-
+"Tinh loss,run epoch va early stopping"
 import math
 import random
 import time
@@ -9,10 +9,10 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from .evaluate import segmentation_metrics, summarize
+from .metrics import segmentation_metrics, summarize
 from .file_io import atomic_output
 
-
+"early stopping"
 class EarlyStopping:
     """Maximize validation Dice; persist patience across interrupted jobs."""
 
@@ -47,7 +47,7 @@ class EarlyStopping:
         self.best_epoch = state["best_epoch"]
         self.bad_epochs = state["bad_epochs"]
 
-
+"Tinh loss"
 def segmentation_loss(logits, target):
     if logits.ndim != 5 or logits.shape[1] != 2 or target.shape != logits.shape[:1] + logits.shape[2:]:
         raise ValueError("Expected logits (B,2,X,Y,Z), target (B,X,Y,Z)")
@@ -58,7 +58,7 @@ def segmentation_loss(logits, target):
     dice = (2*(prob*truth).sum(dims)+1e-6)/(prob.sum(dims)+truth.sum(dims)+1e-6)
     return 0.5*(1-dice.mean()) + 0.5*ce
 
-
+"Dat seed ban dau cho mo hinh"
 def seed_everything(seed):
     random.seed(seed)
     np.random.seed(seed)
@@ -68,14 +68,14 @@ def seed_everything(seed):
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
 
-
+"In trang thai hien tai de dua vao checkpoint"
 def random_state():
     s = np.random.get_state()
     return {"python": random.getstate(), "numpy": [s[0], s[1].tolist(), s[2], s[3], s[4]],
             "torch": torch.get_rng_state(),
             "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else []}
 
-
+"Khoi phuc trang thai ngau nhien"
 def restore_random_state(state):
     random.setstate(state["python"])
     s = state["numpy"]
@@ -84,7 +84,7 @@ def restore_random_state(state):
     if torch.cuda.is_available() and state["cuda"]:
         torch.cuda.set_rng_state_all([s.cpu() for s in state["cuda"]])
 
-
+"Doi trang thai giua cuda or cpu"
 def resolve_device(name):
     name = "cuda" if name == "auto" and torch.cuda.is_available() else "cpu" if name == "auto" else name
     device = torch.device(name)
@@ -94,7 +94,7 @@ def resolve_device(name):
         raise RuntimeError("CUDA requested but unavailable; use --device cpu")
     return device
 
-
+"Duyet cac batch"
 def run_epoch(model, loader, device, grid, optimizer=None, scaler=None,
               amp=False, grad_clip=1.0, max_batches=None, progress_callback=None):
     training = optimizer is not None
@@ -136,12 +136,12 @@ def run_epoch(model, loader, device, grid, optimizer=None, scaler=None,
         raise ValueError("No batches processed")
     return {"loss": total/count, **summarize(rows)}, rows
 
-
+"ghi trang thai ma train.py truyen vao"
 def save_checkpoint(path, payload):
     with atomic_output(path) as temporary:
         torch.save(payload, temporary)
 
-
+"Napcheckpoint vao cpu"
 def load_checkpoint(path):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     if checkpoint.get("format_version") != 1:

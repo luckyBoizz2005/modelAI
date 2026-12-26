@@ -6,6 +6,7 @@ import html
 import json
 import math
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,7 +77,7 @@ def render_dashboard(state, run_dir, history=None):
               "dataset_validation": "Kiểm tra toàn bộ dataset", "training": "Huấn luyện mô hình",
               "test_inference": "Đánh giá test", "export_3d": "Xuất báo cáo 3D", "complete": "Hoàn tất"}
     target = int(state.get("requested_new_samples", 5000))
-    maximum = int(state.get("maximum_new_epochs", 50))
+    maximum = int(training.get("maximum_epochs", progress.get("epochs", state.get("maximum_new_epochs", 50))))
     patience = int(stopping.get("patience", state.get("early_stopping_patience", 10)))
     completed = int(training.get("completed_epochs", history[-1]["epoch"] if history else 0))
     raw = min(int(state.get("raw_samples", 0)), target)
@@ -105,10 +106,24 @@ def render_dashboard(state, run_dir, history=None):
             row("Epoch đã hoàn tất", completed, maximum, train_state),
             row("Inference test", test_done, test_target, "Hoàn tất" if test_done == test_target else "Đang chạy" if phase == "test_inference" else "Đang chờ"),
             row("Báo cáo 3D", int(state.get("state") == "complete"), 1, "Hoàn tất" if state.get("state") == "complete" else "Đang xuất" if phase == "export_3d" else "Đang chờ")]
-    batch = f"{number(progress.get('batch'))} / {number(progress.get('batches'))}" if phase == "training" else "Chưa bắt đầu"
+    batch = f"{number(progress.get('batch'))} / {number(progress.get('batches'))}" if phase == "training" else "—"
     best = training.get("best_validation_dice", stopping.get("best_score"))
     best = best if best is not None and best >= 0 else None
     last = history[-1] if history else {}
+    config = read_json_if_present(run_dir / "config.json")
+    metrics = ("loss", "dice", "iou", "precision", "recall")
+    epoch_rows = "".join(
+        f"<tr><td>{label}</td>"
+        + "".join(f"<td>{number(last.get(f'{split}_{metric}'), 4)}</td>" for metric in metrics)
+        + "</tr>"
+        for split, label in (("train", "Train"), ("val", "Validation"))
+    )
+    learning_rate = last.get("learning_rate")
+    if learning_rate is None and phase == "training":
+        learning_rate = config.get("learning_rate", state.get("learning_rate"))
+    progress_phase = {"train": "Train", "val": "Validation", "initial_validation": "Validation ban đầu"}
+    current_phase = progress_phase.get(progress.get("phase"), "—") if phase == "training" else "—"
+    running_loss = progress.get("loss_running") if phase == "training" else None
     checkpoint = run_dir / "last.pt"
     tz = timezone(timedelta(hours=7))
     checkpoint_time = (datetime.fromtimestamp(checkpoint.stat().st_mtime, tz).strftime("%d/%m/%Y %H:%M:%S")
@@ -137,16 +152,16 @@ hiện chưa có máy chủ cloud được cấu hình. Resume từ checkpoint s
 <section><h2>{html.escape(title)}</h2><p>Trạng thái: <b>{html.escape(str(state.get('state', 'unknown')))}</b> ·
 Cập nhật: {human_time} (UTC+7) · <span id="heartbeat" data-updated="{html.escape(updated)}">Đang kiểm tra độ mới…</span></p>{errors}
 <div class="scroll"><table><thead><tr><th>Công đoạn</th><th>Đã hoàn tất / tối đa</th><th>Tiến độ</th><th>Tình trạng</th></tr></thead>
-<tbody>{''.join(rows)}</tbody></table></div><p class="muted">Epoch là số epoch bổ sung trên bộ mới. Dừng sớm có thể kết thúc trước {maximum} epoch; mỗi epoch lưu checkpoint khi hoàn tất.</p></section>
+<tbody>{''.join(rows)}</tbody></table></div></section>
 <section><h2>Huấn luyện và early stopping</h2><div class="cards">
-<div class="card">Epoch hiện tại<div class="value">{number(progress.get('epoch')) if phase == 'training' else number(completed)}</div></div>
+<div class="card">Epoch hiện tại<div class="value">{number(progress.get('epoch')) if phase == 'training' else '—'}</div></div>
 <div class="card">Batch của giai đoạn<div class="value">{batch}</div></div>
+<div class="card">Loss tạm tính · {current_phase}<div class="value">{number(running_loss, 4)}</div></div>
 <div class="card">Validation Dice tốt nhất<div class="value">{number(best, 4)}</div></div>
-<div class="card">Epoch không cải thiện<div class="value">{number(stopping.get('bad_epochs', 0))} / {patience}</div></div></div>
-<p>Learning rate: {html.escape(str(state.get('learning_rate', 0.0001)))} · Theo dõi: macro foreground Dice trên validation · Min delta: 0</p>
-<table><tr><th>Epoch hoàn tất gần nhất</th><th>Train loss</th><th>Validation loss</th><th>Train Dice</th><th>Validation Dice</th></tr>
-<tr><td>{number(last.get('epoch'))}</td><td>{number(last.get('train_loss'), 4)}</td><td>{number(last.get('val_loss'), 4)}</td>
-<td>{number(last.get('train_dice'), 4)}</td><td>{number(last.get('val_dice'), 4)}</td></tr></table>
+<div class="card">Epoch không cải thiện<div class="value">{f"{number(stopping.get('bad_epochs', 0))} / {patience}" if patience else "Tắt dừng sớm"}</div></div></div>
+<p>Epoch có số liệu gần nhất <b>{number(last.get('epoch'))}</b> · Learning rate đã ghi <b>{html.escape(str(learning_rate)) if learning_rate is not None else '—'}</b></p>
+<div class="scroll"><table><tr><th>Tập</th><th>Loss</th><th>Dice</th><th>IoU</th><th>Precision</th><th>Recall</th></tr>
+{epoch_rows}</table></div>
 <p>Checkpoint run mới: {checkpoint_time} (UTC+7). Nếu mất điện giữa epoch, phần epoch chưa lưu sẽ cần chạy lại.</p>
 {learning_curve(history)}</section><section><h2>Log và kết quả</h2><p><a href="logs/generation.log">FEM / JAC / GREIT</a> ·
 <a href="logs/training.log">Log train</a> · <a href="status.json">Trạng thái gốc</a> ·
@@ -167,6 +182,30 @@ def write_dashboard(job_dir, run_dir):
     state = read_json_if_present(job_dir / "status.json")
     if not state:
         return False
+    generation = read_json_if_present(job_dir / "generation_config.json")
+    if "split_counts" in generation:
+        splits = dict(zip(("train", "val", "test"), generation["split_counts"]))
+        state.setdefault("splits", splits)
+        state.setdefault("requested_new_samples", sum(splits.values()))
+    log_path = job_dir / "logs/generation.log"
+    if state.get("phase") == "generation" and log_path.is_file():
+        # Đọc phần cuối log, tránh quét lại hàng nghìn thư mục mẫu mỗi lần cập nhật.
+        with log_path.open("rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - 32768))
+            tail = log.read().decode("utf-8", errors="replace")
+        raw_ids = re.findall(r"(?m)^(?:Resume raw: )?(?:train|val|test)/sample_(\d+)", tail)
+        stage1_counts = re.findall(r"(?m)^Stage 1: (\d+)/\d+ ", tail)
+        if raw_ids:
+            state["raw_samples"] = int(raw_ids[-1])
+        if stage1_counts:
+            state["stage1_samples"] = int(stage1_counts[-1])
+        if "Raw dataset complete:" in tail or stage1_counts:
+            state["raw_samples"] = state.get("requested_new_samples", 5000)
+    if "updated_utc" not in state:
+        active_files = (job_dir / "status.json", log_path if state.get("phase") == "generation"
+                        else Path(run_dir) / "progress.json")
+        last_update = max(path.stat().st_mtime for path in active_files if path.is_file())
+        state["updated_utc"] = datetime.fromtimestamp(last_update, timezone.utc).isoformat()
     with atomic_output(job_dir / "progress.html") as temporary:
         temporary.write_text(render_dashboard(state, run_dir), encoding="utf-8")
     return True

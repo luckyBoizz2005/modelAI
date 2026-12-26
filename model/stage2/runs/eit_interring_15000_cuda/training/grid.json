@@ -1,0 +1,30 @@
+{
+  "axes": "x,y,z",
+  "shape": [
+    64,
+    64,
+    64
+  ],
+  "bounds": [
+    [
+      -0.5,
+      0.5
+    ],
+    [
+      -0.5,
+      0.5
+    ],
+    [
+      0.0,
+      2.0
+    ]
+  ],
+  "spacing": [
+    0.015625,
+    0.015625,
+    0.03125
+  ],
+  "coordinate_unit": "model_length_unit",
+  "voxel_locations": "cell_centres",
+  "source": "dataset/eit_config.m and generate_eit_dataset.m"
+}

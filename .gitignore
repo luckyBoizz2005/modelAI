@@ -14,10 +14,6 @@ venv/
 *.ckpt
 
 # Training outputs
-checkpoints/
-runs/
-outputs/
-logs/
-
+model/stage2/runs/eit_5000_cuda
 # Environment
 .env

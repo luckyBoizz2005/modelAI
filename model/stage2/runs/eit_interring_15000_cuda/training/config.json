@@ -1,0 +1,91 @@
+{
+  "data_root": "D:\\Share\\Cuong_folder\\3D_modelingAI\\modelAI\\model\\dataset\\dataset_eit_2ring16_interring_15000",
+  "output_dir": "D:\\Share\\Cuong_folder\\3D_modelingAI\\modelAI\\model\\stage2\\runs\\eit_interring_15000_cuda\\training",
+  "dataset": {
+    "split_counts": [
+      12000,
+      1500,
+      1500
+    ],
+    "object_height_range": [
+      0.36,
+      0.48
+    ],
+    "circle_radius_range": [
+      0.1275,
+      0.17
+    ],
+    "square_side_range": [
+      0.225,
+      0.3
+    ],
+    "triangle_side_range": [
+      0.285,
+      0.38
+    ],
+    "include_inter_ring": true,
+    "size_policy": "large_train_multiscale_test",
+    "large_scale_range": [
+      0.75,
+      1.0
+    ],
+    "test_scales": [
+      0.4,
+      0.55,
+      0.7,
+      0.85,
+      1.0
+    ],
+    "test_groups_per_shape": 90,
+    "stage1_noise_relative_range": [
+      0.001,
+      0.005
+    ],
+    "stage1_noise_floor_fraction": 0.0001,
+    "stage1_noise_seed_offset": 3000000
+  },
+  "input_filename": "jac_64.npy",
+  "label_filename": "binary_model.npy",
+  "model": {
+    "in_channels": 1,
+    "out_channels": 2,
+    "base_channels": 16
+  },
+  "batch_size": 2,
+  "epochs": 50,
+  "learning_rate": 0.0003,
+  "learning_rate_schedule": [
+    {
+      "start_epoch": 1,
+      "learning_rate": 0.0003
+    },
+    {
+      "start_epoch": 16,
+      "learning_rate": 0.0001
+    },
+    {
+      "start_epoch": 31,
+      "learning_rate": 3e-05
+    },
+    {
+      "start_epoch": 41,
+      "learning_rate": 1e-05
+    }
+  ],
+  "weight_decay": 1e-05,
+  "seed": 20300000,
+  "amp": true,
+  "grad_clip": 1.0,
+  "num_workers": 0,
+  "cpu_threads": 8,
+  "memory_format": "channels_last_3d",
+  "device": "cuda:0",
+  "early_stopping_patience": 0,
+  "early_stopping_min_delta": 0.0,
+  "run_kind": "baseline",
+  "max_train_batches": null,
+  "max_val_batches": null,
+  "normalization_domain": "tank",
+  "amp_enabled": true,
+  "device_used": "cuda:0"
+}
