@@ -1,20 +1,27 @@
-# EIT 3D ? m?ng tr?c ti?p t? ?i?n ?p
+# EIT 3D — Nhánh 1 bước (`STEP5_32`, 928 điện áp → 64³)
 
-Nh?nh `another-model` d?ng m?t m?ng h?c t? 1.344 gi? tr? `DeltaV = vi - vh` c?a H_MULTI ?? d? ?o?n hai l?p n?n/v?t th? tr?n l??i XYZ 64?. FEM v?n c?n ?? sinh d? li?u v? nh?n; kh?ng ch?y Stage 1 JAC/GREIT. M?ng m?i chi?u vector th?nh ??c tr?ng 8? r?i d?ng c?c kh?i t?ch ch?p 3D ?? t?ng k?ch th??c l?n 64?. ??y l? ki?n tr?c m?i, kh?ng th? d?ng checkpoint m?ng JAC c?.
+Nhánh `another-model` chứa sẵn gói dữ liệu 1 bước `dataset/dataset_eit_STEP5_5000_1stage.tar.gz` (5.000 mẫu: 4.000 train / 500 val / 500 test, mỗi mẫu gồm `voltages_928.csv`, `binary_model.npy`, `metadata.json` cùng `manifest.csv` và `model/`) và mã nguồn Stage 2 hỗ trợ đầu vào 928 chiều để dễ dàng thử nghiệm kiến trúc 1 bước khác trên máy khác.
 
-C?c tham s? d? li?u, protocol H_MULTI, 4.000/500/500 train/val/test, seed, l??i, nh?n, batch 8, AdamW, learning rate, loss, early stopping v? ti?u ch? ch?n checkpoint gi? theo c?u h?nh c?. Chu?n h?a m?t gi? tr? trung b?nh v? ?? l?ch chu?n to?n c?c t? c?c ?i?n ?p **train**; l?u trong checkpoint. Output d? ?o?n, Dice/IoU, nh?n v? h? t?a ?? gi? nh? c?. Th? m?c run m?i `stage2/runs/eit_H_MULTI_5000_direct_cuda` kh?ng ghi ?? m? h?nh ch?nh.
+## 1. Giải nén dữ liệu trên máy mới
 
-?? so s?nh gh?p c?p c?ng b?ng, d?ng **ch?nh c?ng dataset, split v? sample ID** v?i m? h?nh ch?nh; kh?ng sinh dataset m?i r?i gi? ??nh mesh gi?ng nhau. T?p d? li?u hi?n c? th? ch?a c?c file JAC, nh?ng m?ng n?y kh?ng ??c ch?ng. L?u ?: `voltages_1344.csv` ?? c? nhi?u t? b??c sinh FEM; m? h?nh ch?nh c?n th?m nhi?u Stage 1 tr??c JAC/GREIT. V? v?y hai ??u v?o m?ng c? m?c nhi?u kh?c nhau: k?t qu? l? so s?nh hai pipeline hi?n h?u, kh?ng ph?i th? nghi?m c? l?p ?nh h??ng c?a ki?n tr?c. N?u c?n c?ng ch?nh x?c t?n hi?u nhi?u, ph?i l?u ho?c t?i t?o ?i?n ?p sau nhi?u Stage 1 theo c?ng thu?t to?n MATLAB.
+Chạy từ thư mục `model/`:
 
-## Ch?y
-
-T? th? m?c `model/`, c?i Python, PyTorch v? c?c ph? thu?c trong `stage2/requirements.txt`. ?i?u ch?nh ???ng d?n d? li?u/GPU trong `stage2/config_5000_cuda_50epochs.json` n?u c?n.
-
-```powershell
-python -B -m stage2.train --check-environment
-python -B -m stage2.train --train-only --no-animations
+```bash
+tar -xzf dataset/dataset_eit_STEP5_5000_1stage.tar.gz -C dataset
 ```
 
-`--train-only` ki?m tra dataset raw ?? chu?n b?, hu?n luy?n ho?c ti?p t?c run h?p l?, suy lu?n t?p test v? xu?t b?o c?o. ?? t?o d? li?u m?i c?n MATLAB/EIDORS, d?ng `--pipeline --eidors-startup 'D:/duong-dan-eidors/startup.m'`; ho?c `--prepare-only` ?? ch? t?o d? li?u. Sinh d? li?u m?i kh?ng t? ??m b?o c?ng mesh v?i m? h?nh ch?nh. Ch?y th? pipeline b?ng `--pipeline --smoke --no-animations`. C? th? gi?m `--batch-size` khi thi?u VRAM. B?o c?o 3D g?m ground truth, d? ?o?n, TP/FP/FN; kh?ng c? ?nh JAC.
+Sau khi giải nén sẽ có thư mục `dataset/dataset_eit_STEP5_5000/` đầy đủ để train ngay.
 
-Ki?m tra ri?ng m?ng tr?c ti?p: `python -B -m unittest discover -s stage2/tests -p test_direct_voltage.py -v`. C?c ki?m th? c? cho pipeline JAC v?n l? ki?m th? l?ch s? v? c?n c?p nh?t tr??c khi d?ng ?? ki?m tra to?n b? nh?nh n?y. C?n ch?y smoke tr?n m?y c? ?? PyTorch v? d? li?u th?c tr??c khi hu?n luy?n ??y ??.
+## 2. Chạy huấn luyện
+
+```bash
+python -B -m stage2.train --config stage2/config_5000_cuda_50epochs.json
+```
+
+- Đổi kiến trúc mạng 1 bước tại `stage2/model.py` (`VoltageToVolume` hoặc thêm loại mới vào `build_model`).
+- Cấu hình GPU/auto: `stage2/config_5000_cuda_50epochs.json` (`batch_size=8`, `device=auto`).
+- Cấu hình CPU: `stage2/config_step5_5000_direct.json` (`batch_size=2`).
+
+## 3. Giao thức thống nhất
+
+Toàn bộ giao thức (`STEP5_32`, `H_*`, `BASELINE`, `CUSTOM`) nằm trong một hàm duy nhất tại `dataset/eit_protocol.m` (được gọi từ `dataset/eit_config.m`).

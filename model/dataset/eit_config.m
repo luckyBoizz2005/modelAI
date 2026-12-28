@@ -68,7 +68,7 @@ if nargin >= 2
     electrode_map = validate_electrode_map(centres,c);
 end
 if nargout >= 2
-    [stim,protocol] = make_eit_protocol(c);
+    [stim,protocol] = eit_protocol(c);
 end
 end
 
@@ -78,6 +78,23 @@ function c = configure_protocol(c)
 n = c.n_per_ring;
 assert(n==16, 'These experiment protocols require 16 electrodes per ring.');
 c.protocol_id = char(c.protocol_id);
+if strcmp(c.protocol_id,'STEP5_32')
+    if ~isfield(c,'channel_order_lower') || isempty(c.channel_order_lower)
+        c.channel_order_lower = [1,4,5,8,9,12,13,16,17,20,21,24,25,28,29,32];
+    end
+    if ~isfield(c,'channel_order_upper') || isempty(c.channel_order_upper)
+        c.channel_order_upper = [2,3,6,7,10,11,14,15,18,19,22,23,26,27,30,31];
+    end
+    channels = [c.channel_order_lower(:); c.channel_order_upper(:)];
+    assert(numel(channels)==32 && isequal(sort(channels),(1:32)'), ...
+        'Channel orders must be a permutation of 1:32.');
+    c.meas_offsets = []; c.meas_angles = [];
+    c.n_electrodes = 32; c.n_rings = 2; c.n_electrodes_per_ring = 16;
+    c.n_stimulations = 32; c.n_measurements = 928;
+    c.electrode_order = 'lower_then_upper';
+    c.experiment_label_order = 'channel_order_by_ring';
+    return;
+end
 switch c.protocol_id
     case 'H_V0', offsets = 0;
     case 'H_D90', offsets = 4;
@@ -111,99 +128,6 @@ else
 end
 end
 
-function [stim,t] = make_eit_protocol(c)
-% One FEM solve per drive; all angles are rows in the same measurement matrix.
-if ~isfield(c,'protocol_id')
-    [stim,t] = make_baseline_protocol(c);
-    return;
-end
-if strcmp(c.protocol_id,'BASELINE')
-    [stim,t] = make_baseline_protocol(c);
-    return;
-end
-n = c.n_per_ring;
-assert(isfinite(c.current) && c.current>0);
-count = (n-2)*numel(c.meas_offsets);
-stim = repmat(struct('stimulation','Amp','stim_pattern',[], 'meas_pattern',[]),2*n,1);
-rows = zeros(c.n_measurements,11);
-cursor = 0;
-% Upper ring first in experiment order; preserve the original FEM indices.
-for ring = [2,1]
-    base = (ring-1)*n;
-    for k = 1:n
-        drive = (2-ring)*n+k;
-        plus = base+k;
-        minus = base+mod(k,n)+1;
-        pairs = zeros(count,2);
-        row = 0;
-        for a = 1:numel(c.meas_offsets)
-            offset = c.meas_offsets(a);
-            j = (1:n)';
-            candidates = [n+j,mod(j-1+offset,n)+1]; % V_upper - V_lower
-            candidates(any(ismember(candidates,[plus,minus]),2),:) = [];
-            assert(size(candidates,1)==n-2);
-            indices = row+(1:n-2);
-            pairs(indices,:) = candidates;
-            rows(cursor+indices,:) = [(cursor+indices)', ...
-                repmat([ring,drive,plus,minus],n-2,1),candidates, ...
-                repmat([c.meas_angles(a),offset],n-2,1),indices',(1:n-2)'];
-            row = row+n-2;
-        end
-        stim(drive).stim_pattern = sparse([plus,minus],[1,1],[c.current,-c.current],2*n,1);
-        stim(drive).meas_pattern = sparse([(1:count)';(1:count)'], ...
-            [pairs(:,1);pairs(:,2)],[ones(count,1);-ones(count,1)],count,2*n);
-        cursor = cursor+count;
-    end
-end
-assert(cursor==c.n_measurements);
-t = array2table(rows,'VariableNames',{'index','ring','stimulation', ...
-    'inject_plus','inject_minus','measure_plus','measure_minus','angle_deg', ...
-    'offset','measurement_in_stimulation','measurement_in_angle'});
-end
-
-function [stim,t] = make_baseline_protocol(c)
-% Adjacent current injection in each ring, plus optional vertical voltages.
-% Lower ring: 1..N; upper ring: N+1..2N. No voltage uses a drive electrode.
-n = c.n_per_ring;
-assert(n >= 4 && n == floor(n));
-cross_ring = isfield(c,'include_inter_ring') && c.include_inter_ring;
-per_drive = n-3 + cross_ring*(n-2);
-stim = repmat(struct('stimulation','Amp','stim_pattern',[], 'meas_pattern',[]),2*n,1);
-rows = zeros(2*n*per_drive,7);
-p = 0;
-for ring = 1:2
-    offset = n*(ring-1);
-    for k = 1:n
-        q = offset+k;
-        minus = offset+k;
-        plus = offset+mod(k,n)+1;
-        pairs = zeros(0,2);
-        for a = 1:n
-            pair = offset+[a, mod(a,n)+1];
-            if ~any(ismember(pair,[plus,minus]))
-                pairs(end+1,:) = pair; %#ok<AGROW>
-            end
-        end
-        if cross_ring
-            for a = 1:n
-                pair = [a,a+n];
-                if ~any(ismember(pair,[plus,minus]))
-                    pairs(end+1,:) = pair; %#ok<AGROW>
-                end
-            end
-        end
-        assert(size(pairs,1)==per_drive);
-        stim(q).stim_pattern = sparse([plus,minus],[1,1],[c.current,-c.current],2*n,1);
-        stim(q).meas_pattern = sparse([(1:per_drive)';(1:per_drive)'], ...
-            [pairs(:,1);pairs(:,2)],[ones(per_drive,1);-ones(per_drive,1)],per_drive,2*n);
-        rows(p+(1:per_drive),:) = [(p+(1:per_drive))',repmat([ring,q,plus,minus],per_drive,1),pairs];
-        p = p+per_drive;
-    end
-end
-t = array2table(rows,'VariableNames', ...
-    {'index','ring','stimulation','inject_plus','inject_minus','measure_plus','measure_minus'});
-end
-
 function t = validate_electrode_map(centres,c)
 % Validate actual FEM electrode order and record the user's logical labels.
 n = c.n_per_ring;
@@ -214,7 +138,12 @@ expected = [c.radius*sin(angles),c.radius*cos(angles), ...
 assert(isequal(size(centres),[2*n,3]) && all(isfinite(centres(:))));
 assert(max(abs(centres(:)-expected(:)))<0.03, ...
     'FEM electrode coordinates/order differ from lower-then-upper angular order.');
-t = table((1:2*n)',[(n+1:2*n)';(1:n)'], ...
+if isfield(c,'protocol_id') && strcmp(c.protocol_id,'STEP5_32')
+    experiment_channels = [c.channel_order_lower(:);c.channel_order_upper(:)];
+else
+    experiment_channels = [(n+1:2*n)';(1:n)'];
+end
+t = table((1:2*n)',experiment_channels, ...
     [repmat("lower",n,1);repmat("upper",n,1)],angles*180/pi, ...
     centres(:,1),centres(:,2),centres(:,3), ...
     'VariableNames',{'fem_index','experiment_electrode','ring','angle_deg','x','y','z'});

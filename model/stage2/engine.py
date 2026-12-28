@@ -106,8 +106,11 @@ def run_epoch(model, loader, device, grid, optimizer=None, scaler=None,
         for step, batch in enumerate(loader):
             if max_batches is not None and step >= max_batches:
                 break
-            memory_format = torch.channels_last_3d if getattr(model, "use_channels_last_3d", False) else torch.contiguous_format
-            x = batch["input"].to(device, non_blocking=True, memory_format=memory_format)
+            x = batch["input"]
+            if x.ndim == 5 and getattr(model, "use_channels_last_3d", False):
+                x = x.to(device, non_blocking=True, memory_format=torch.channels_last_3d)
+            else:
+                x = x.to(device, non_blocking=True)
             y = batch["target"].to(device, dtype=torch.long, non_blocking=True)
             if training:
                 optimizer.zero_grad(set_to_none=True)

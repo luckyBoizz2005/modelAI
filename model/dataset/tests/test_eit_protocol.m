@@ -129,3 +129,36 @@ for i=1:3
     verifyEqual(testCase,b.measurement_count,896);
 end
 end
+
+function testStep5FullProtocol(testCase)
+c = eit_config();
+c.protocol_id = 'STEP5_32';
+c.ring_z = [.7, 1.3];
+[c, stim, t] = eit_config(c);
+verifyEqual(testCase, c.n_measurements, 928);
+verifyEqual(testCase, height(t), 928);
+verifyEqual(testCase, numel(stim), 32);
+channel_to_fem = zeros(32, 1);
+channel_to_fem([c.channel_order_lower, c.channel_order_upper]) = (1:32)';
+keys = cell(928, 1);
+for n = 1:32
+    rows = t(t.inject_channel_plus == n, :);
+    verifyEqual(testCase, height(rows), 29);
+    verifyEqual(testCase, rows.inject_channel_minus, repmat(mod(n - 1 + 5, 32) + 1, 29, 1));
+    expected = setdiff(1:32, [mod(n - 1 - 5, 32) + 1, n, mod(n - 1 + 5, 32) + 1]);
+    verifyEqual(testCase, rows.measure_channel_plus, expected');
+    verifyEqual(testCase, rows.measure_channel_minus, mod(expected' - 1 + 5, 32) + 1);
+    verifyEqual(testCase, full(stim(n).stim_pattern(channel_to_fem(n))), c.current);
+    verifyEqual(testCase, full(stim(n).stim_pattern(channel_to_fem(mod(n - 1 + 5, 32) + 1))), -c.current);
+    verifyEqual(testCase, nnz(stim(n).meas_pattern(:, [rows.inject_plus(1), rows.inject_minus(1)])), 0);
+    values = (1:32)'.^2;
+    verifyEqual(testCase, stim(n).meas_pattern * values, values(rows.measure_plus) - values(rows.measure_minus));
+    for j = 1:29
+        a = [rows.inject_channel_plus(j), rows.inject_channel_minus(j)];
+        b = [rows.measure_channel_plus(j), rows.measure_channel_minus(j)];
+        pair = sortrows([a; b]);
+        keys{rows.index(j)} = sprintf('%d,%d;%d,%d', pair');
+    end
+end
+verifyEqual(testCase, numel(unique(keys)), 464);
+end

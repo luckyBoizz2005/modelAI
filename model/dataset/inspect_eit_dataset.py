@@ -53,6 +53,28 @@ def protocol_settings(protocol_id='H_MULTI', offsets=None):
 def expected_protocol(config):
     n = config['n_per_ring']
     protocol_id = config.get('protocol_id')
+    if protocol_id == 'STEP5_32':
+        lower, upper = config['channel_order_lower'], config['channel_order_upper']
+        channels = list(lower) + list(upper)
+        if n != 16 or len(lower) != 16 or len(upper) != 16 or sorted(channels) != list(range(1, 33)):
+            raise ValueError('STEP5_32 requires two ordered rings containing channels 1 through 32')
+        channel_to_fem = {channel: i + 1 for i, channel in enumerate(channels)}
+        rows = []
+        for drive in range(1, 33):
+            drive_minus = (drive - 1 + 5) % 32 + 1
+            excluded = {(drive - 1 - 5) % 32 + 1, drive, drive_minus}
+            valid = [m for m in range(1, 33) if m not in excluded]
+            for ordinal, m in enumerate(valid, 1):
+                mm = (m - 1 + 5) % 32 + 1
+                rows.append(dict(index=len(rows) + 1, stimulation=drive, inject_channel_plus=drive,
+                                 inject_channel_minus=drive_minus, measure_channel_plus=m,
+                                 measure_channel_minus=mm, inject_plus=channel_to_fem[drive],
+                                 inject_minus=channel_to_fem[drive_minus],
+                                 measure_plus=channel_to_fem[m], measure_minus=channel_to_fem[mm],
+                                 measurement_in_stimulation=ordinal))
+        if config.get('n_measurements', 928) != len(rows):
+            raise ValueError('STEP5_32 requires exactly 928 measurements')
+        return rows
     if protocol_id:
         if n != 16:
             raise ValueError('Experiment protocols require 16 electrodes per ring')

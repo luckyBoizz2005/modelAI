@@ -67,21 +67,32 @@ class ResidualUNet3D(nn.Module):
 
 
 class VoltageToVolume(nn.Module):
-    """Map the H_MULTI voltage vector directly to 64-cubed segmentation logits."""
-    def __init__(self, in_channels=1, out_channels=2, base_channels=16):
+    """Direct 1-stage network mapping raw boundary voltage vectors (B, M) to 3D logits (B, 2, 64, 64, 64)."""
+
+    def __init__(self, input_dim=928, out_channels=2, base_channels=16, in_channels=1):
         super().__init__()
-        if in_channels != 1 or out_channels != 2 or base_channels < 1:
-            raise ValueError("Expected one voltage vector and two output classes")
-        self.channels = base_channels
-        self.project = nn.Linear(1344, base_channels * 8 * 8 * 8)
-        self.blocks = nn.ModuleList([ResidualBlock(base_channels, base_channels) for _ in range(3)])
-        self.head = nn.Conv3d(base_channels, out_channels, 1)
+        if input_dim < 1 or out_channels != 2 or base_channels < 1:
+            raise ValueError("VoltageToVolume requires input_dim >= 1, out_channels == 2, base_channels >= 1")
+        self.input_dim = int(input_dim)
+        self.base_channels = int(base_channels)
+        self.project = nn.Linear(self.input_dim, self.base_channels * 8 * 8 * 8)
+        self.blocks = nn.ModuleList([ResidualBlock(self.base_channels, self.base_channels) for _ in range(3)])
+        self.head = nn.Conv3d(self.base_channels, out_channels, 1)
 
     def forward(self, x):
-        if x.ndim != 2 or x.shape[1] != 1344:
-            raise ValueError("Expected (B,1344) H_MULTI voltages")
-        x = self.project(x).reshape(-1, self.channels, 8, 8, 8)
+        if x.ndim != 2 or x.shape[1] != self.input_dim:
+            raise ValueError(f"Expected (B,{self.input_dim}), got {tuple(x.shape)}")
+        x = self.project(x).view(x.shape[0], self.base_channels, 8, 8, 8)
         for block in self.blocks:
-            x = F.interpolate(x, scale_factor=2, mode="trilinear", align_corners=False)
-            x = block(x)
+            x = block(F.interpolate(x, scale_factor=2, mode="trilinear", align_corners=False))
         return self.head(x)
+
+
+def build_model(model_config):
+    cfg = dict(model_config)
+    model_type = cfg.pop("type", None)
+    if model_type == "voltage_to_volume" or "input_dim" in cfg:
+        return VoltageToVolume(**cfg)
+    if model_type in (None, "residual_unet_3d"):
+        return ResidualUNet3D(**cfg)
+    raise ValueError(f"Unknown model type: {model_type}")

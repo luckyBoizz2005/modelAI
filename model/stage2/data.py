@@ -29,6 +29,22 @@ def file_hash(path):
     return h.hexdigest()
 
 
+def is_voltage_input(filename):
+    return str(filename).lower().endswith(".csv")
+
+
+def checked_voltages(path, expected_length=None):
+    text = Path(path).read_text(encoding="utf-8-sig").replace(",", "\n")
+    values = np.fromstring(text, sep="\n", dtype=np.float32)
+    if values.ndim != 1 or values.size == 0:
+        raise ValueError(f"{path}: expected 1D voltage vector, got {values.shape}")
+    if expected_length is not None and values.size != expected_length:
+        raise ValueError(f"{path}: expected {expected_length} voltage measurements, got {values.size}")
+    if not np.isfinite(values).all():
+        raise ValueError(f"{path}: non-finite voltage values")
+    return values
+
+
 def checked_volume(path, shape, label=False, *, compact_label=False):
     a = np.load(path, allow_pickle=False)
     if a.shape != tuple(shape) or not np.issubdtype(a.dtype, np.number):
@@ -43,16 +59,6 @@ def checked_volume(path, shape, label=False, *, compact_label=False):
         return a.astype(np.uint8 if compact_label else np.int64, copy=False)
     return a.astype(np.float32, copy=False)
 
-
-
-def checked_input(path, shape):
-    path = Path(path)
-    if path.suffix.lower() != ".csv":
-        return checked_volume(path, shape)
-    values = np.loadtxt(path, delimiter=",", dtype=np.float32)
-    if values.shape != (1344,) or not np.isfinite(values).all():
-        raise ValueError(f"{path}: expected 1344 finite voltage measurements")
-    return values
 
 def grid_from_dataset(root):
     config = read_json(Path(root) / "model/config.json")
@@ -93,6 +99,11 @@ def dataset_records(root, input_filename="jac_64.npy", label_filename="binary_mo
     root = Path(root).resolve()
     grid = grid_from_dataset(root)
     tank, has_tank = read_tank(root, grid["shape"])
+    voltage_mode = is_voltage_input(input_filename)
+    expected_measurements = None
+    if voltage_mode:
+        cfg = read_json(root / "model/config.json")
+        expected_measurements = cfg.get("n_measurements") or cfg.get("measurement_count")
     with (root / "manifest.csv").open(encoding="utf-8-sig", newline="") as f:
         manifest = list(csv.DictReader(f))
     records, seen, groups, label_splits = [], set(), {}, {}
@@ -106,7 +117,10 @@ def dataset_records(root, input_filename="jac_64.npy", label_filename="binary_mo
             raise ValueError("Sample path escapes dataset root")
         meta = read_json(folder / "metadata.json")
         validate_metadata(meta, sid, split)
-        checked_input(folder / input_filename, grid["shape"])
+        if voltage_mode:
+            checked_voltages(folder / input_filename, expected_measurements)
+        else:
+            checked_volume(folder / input_filename, grid["shape"])
         label = checked_volume(folder / label_filename, grid["shape"], label=True, compact_label=True)
         if (label[~tank] != 0).any():
             raise ValueError(f"{sid}: label extends outside the tank")
@@ -139,9 +153,12 @@ def dataset_records(root, input_filename="jac_64.npy", label_filename="binary_mo
 def fit_normalization(root, records, shape, tank):
     count, mean, m2 = 0, 0.0, 0.0
     train = [r for r in records if r["split"] == "train"]
+    voltage_mode = bool(train) and is_voltage_input(train[0]["input"])
     for record in train:
-        values = checked_input(Path(root) / record["input"], shape)
-        values = (values[tank] if values.ndim == 3 else values).astype(np.float64)
+        if voltage_mode:
+            values = checked_voltages(Path(root) / record["input"]).astype(np.float64)
+        else:
+            values = checked_volume(Path(root) / record["input"], shape)[tank].astype(np.float64)
         n, batch_mean = values.size, float(values.mean())
         delta = batch_mean - mean
         m2 += float(np.square(values - batch_mean).sum()) + delta**2 * count*n/(count+n)
@@ -152,9 +169,11 @@ def fit_normalization(root, records, shape, tank):
     std = float(np.sqrt(m2/count))
     if not np.isfinite(std) or std < 1e-12:
         raise ValueError("Training input has zero/invalid standard deviation")
+    method = ("global_population_mean_std_train_inputs" if voltage_mode
+              else "global_per_channel_population_mean_std_inside_valid_domain")
     return {"mean": [mean], "std": [std], "voxel_count": count,
             "fit_split": "train", "sample_ids": [r["sample_id"] for r in train],
-            "method": "global_population_mean_std_train_inputs"}
+            "method": method}
 
 
 def normalize(x, stats, tank):
@@ -163,11 +182,14 @@ def normalize(x, stats, tank):
     x = np.array(x, dtype=np.float32, order="C", copy=True)
     x -= stats["mean"][0]
     x /= stats["std"][0]
-    if x.ndim == 3:
-        x[~tank] = 0.0
+    if x.ndim == 1:
+        if not np.isfinite(x).all():
+            raise ValueError("Non-finite normalized input")
+        return x
+    x[~tank] = 0.0
     if not np.isfinite(x).all():
         raise ValueError("Non-finite normalized input")
-    return x[None] if x.ndim == 3 else x
+    return x[None]
 
 
 class EITDataset(Dataset):
@@ -188,7 +210,10 @@ class EITDataset(Dataset):
             if not self.compact_targets:
                 target = target.long()
         else:
-            x = checked_input(self.root / r["input"], self.grid["shape"])
+            if is_voltage_input(r["input"]):
+                x = checked_voltages(self.root / r["input"])
+            else:
+                x = checked_volume(self.root / r["input"], self.grid["shape"])
             inputs = torch.from_numpy(normalize(x, self.stats, self.tank))
             del x
             y = checked_volume(self.root / r["label"], self.grid["shape"], label=True,
