@@ -78,6 +78,19 @@ function c = configure_protocol(c)
 n = c.n_per_ring;
 assert(n==16, 'These experiment protocols require 16 electrodes per ring.');
 c.protocol_id = char(c.protocol_id);
+if strcmp(c.protocol_id,'STEP5_32')
+    assert(isfield(c,'channel_order_lower') && isfield(c,'channel_order_upper'), ...
+        'STEP5_32 requires channel_order_lower and channel_order_upper.');
+    channels = [c.channel_order_lower(:); c.channel_order_upper(:)];
+    assert(numel(channels)==32 && isequal(sort(channels),(1:32)'), ...
+        'Channel orders must be a permutation of 1:32.');
+    c.meas_offsets = []; c.meas_angles = [];
+    c.n_electrodes = 32; c.n_rings = 2; c.n_electrodes_per_ring = 16;
+    c.n_stimulations = 32; c.n_measurements = 928;
+    c.electrode_order = 'lower_then_upper';
+    c.experiment_label_order = 'channel_order_by_ring';
+    return;
+end
 switch c.protocol_id
     case 'H_V0', offsets = 0;
     case 'H_D90', offsets = 4;
@@ -119,6 +132,10 @@ if ~isfield(c,'protocol_id')
 end
 if strcmp(c.protocol_id,'BASELINE')
     [stim,t] = make_baseline_protocol(c);
+    return;
+end
+if strcmp(c.protocol_id,'STEP5_32')
+    [stim,t] = make_step5_protocol(c);
     return;
 end
 n = c.n_per_ring;
@@ -214,7 +231,12 @@ expected = [c.radius*sin(angles),c.radius*cos(angles), ...
 assert(isequal(size(centres),[2*n,3]) && all(isfinite(centres(:))));
 assert(max(abs(centres(:)-expected(:)))<0.03, ...
     'FEM electrode coordinates/order differ from lower-then-upper angular order.');
-t = table((1:2*n)',[(n+1:2*n)';(1:n)'], ...
+if isfield(c,'protocol_id') && strcmp(c.protocol_id,'STEP5_32')
+    experiment_channels = [c.channel_order_lower(:);c.channel_order_upper(:)];
+else
+    experiment_channels = [(n+1:2*n)';(1:n)'];
+end
+t = table((1:2*n)',experiment_channels, ...
     [repmat("lower",n,1);repmat("upper",n,1)],angles*180/pi, ...
     centres(:,1),centres(:,2),centres(:,3), ...
     'VariableNames',{'fem_index','experiment_electrode','ring','angle_deg','x','y','z'});

@@ -1,5 +1,6 @@
 # Dataset
 model/dataset/dataset_eit_H_*/
+model/dataset/dataset_eit_STEP5_*/
 model/dataset/dataset_eit_BASELINE_*/
 model/dataset/dataset_eit_2ring16_5000
 model/dataset/dataset_eit_2ring16_interring_15000
@@ -18,6 +19,7 @@ venv/
 
 # Training outputs
 model/stage2/runs/eit_H_*/
+model/stage2/runs/eit_STEP5_*/
 model/stage2/runs/eit_BASELINE_*/
 model/stage2/runs/eit_5000_cuda
 model/stage2/runs/eit_scales_70_84_100_5000_cuda

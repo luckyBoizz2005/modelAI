@@ -192,6 +192,26 @@ if isfield(c,'stage1_noise_relative_range')
     noise_settings.seed_offset = c.stage1_noise_seed_offset;
 end
 
+% GPU support is limited to the JAC matrix-vector product.
+% EIDORS FEM/GREIT and voxel interpolation remain on the CPU.
+jac_operator = jacobian.R_jac;
+use_gpu = false;
+try
+    if exist('gpuDeviceCount','file') && gpuDeviceCount("available") > 0
+        gpuDevice;
+        jac_operator = gpuArray(jac_operator);
+        use_gpu = true;
+    end
+catch err
+    fprintf('JAC GPU unavailable (%s); using CPU.\n', err.message);
+    jac_operator = jacobian.R_jac;
+end
+if use_gpu
+    fprintf('JAC matrix multiplication: CUDA GPU; FEM/GREIT: CPU.\n');
+else
+    fprintf('JAC matrix multiplication, FEM and GREIT: CPU.\n');
+end
+
 for i = 1:height(samples)
     split = char(samples.split(i));
     sample_id = char(samples.sample_id(i));
@@ -220,7 +240,19 @@ for i = 1:height(samples)
 
     % JAC: nhan voi R_jac, dien luoi tho, noi suy ve XYZ va xoa ngoai be.
     coarse_volume = zeros(c.jac_grid_size);
-    coarse_volume(jacobian.active) = jacobian.R_jac * dV;
+    if use_gpu
+        try
+            jac_values = gather(jac_operator * gpuArray(dV));
+        catch err
+            fprintf('JAC GPU failed (%s); continuing on CPU.\n', err.message);
+            use_gpu = false;
+            jac_operator = jacobian.R_jac;
+            jac_values = jac_operator * dV;
+        end
+    else
+        jac_values = jac_operator * dV;
+    end
+    coarse_volume(jacobian.active) = jac_values;
     interpolate = griddedInterpolant({jacobian.jx, jacobian.jy, jacobian.jz}, ...
         coarse_volume, 'linear', 'nearest');
     jac_volume = interpolate(xx, yy, zz);
