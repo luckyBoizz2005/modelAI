@@ -1,0 +1,18 @@
+{
+  "epoch": 1,
+  "epochs": 50,
+  "phase": "train",
+  "early_stopping": {
+    "patience": 10,
+    "min_delta": 0.0,
+    "best_score": -1.0,
+    "best_epoch": 0,
+    "bad_epochs": 0,
+    "stopped": false
+  },
+  "batch": 1030,
+  "batches": 2000,
+  "samples": 2060,
+  "loss_running": 0.19511894953337688,
+  "elapsed_seconds": 1734.8811352
+}

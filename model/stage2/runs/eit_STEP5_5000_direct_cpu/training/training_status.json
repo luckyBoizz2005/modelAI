@@ -1,0 +1,15 @@
+{
+  "state": "running",
+  "completed_epochs": 11,
+  "maximum_epochs": 50,
+  "best_validation_dice": 0.8637847428912447,
+  "early_stopping": {
+    "patience": 10,
+    "min_delta": 0.0,
+    "best_score": 0.8637847428912447,
+    "best_epoch": 9,
+    "bad_epochs": 2,
+    "stopped": false
+  },
+  "best_checkpoint": "D:\\learningmaterial\\Lab\\vscode\\model\\modelAI\\model\\stage2\\runs\\eit_STEP5_5000_direct_cpu\\training\\best.pt"
+}

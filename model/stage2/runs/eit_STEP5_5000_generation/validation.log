@@ -1,0 +1,43 @@
+{
+  "samples": 5000,
+  "splits": {
+    "train": 4000,
+    "val": 500,
+    "test": 500
+  },
+  "status": "passed",
+  "stage1_required": false,
+  "measurements": 928,
+  "size_counts": {
+    "train/cylinder/scale_100": 429,
+    "train/square/scale_084": 420,
+    "train/triangle/scale_100": 417,
+    "train/empty/empty": 399,
+    "train/triangle/scale_084": 412,
+    "train/square/scale_070": 367,
+    "train/triangle/scale_070": 366,
+    "train/cylinder/scale_070": 396,
+    "train/square/scale_100": 415,
+    "train/cylinder/scale_084": 379,
+    "val/cylinder/scale_070": 60,
+    "val/square/scale_100": 47,
+    "val/triangle/scale_070": 48,
+    "val/square/scale_084": 49,
+    "val/cylinder/scale_100": 40,
+    "val/square/scale_070": 56,
+    "val/triangle/scale_084": 50,
+    "val/cylinder/scale_084": 55,
+    "val/triangle/scale_100": 53,
+    "val/empty/empty": 42,
+    "test/cylinder/scale_100": 53,
+    "test/square/scale_070": 57,
+    "test/triangle/scale_100": 59,
+    "test/cylinder/scale_070": 53,
+    "test/square/scale_100": 41,
+    "test/triangle/scale_070": 44,
+    "test/cylinder/scale_084": 49,
+    "test/empty/empty": 45,
+    "test/triangle/scale_084": 45,
+    "test/square/scale_084": 54
+  }
+}

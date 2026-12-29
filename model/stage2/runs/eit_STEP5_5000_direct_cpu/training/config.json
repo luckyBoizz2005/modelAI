@@ -1,0 +1,39 @@
+{
+  "data_root": "D:\\learningmaterial\\Lab\\vscode\\model\\modelAI\\model\\dataset\\dataset_eit_STEP5_5000",
+  "output_dir": "D:\\learningmaterial\\Lab\\vscode\\model\\modelAI\\model\\stage2\\runs\\eit_STEP5_5000_direct_cpu\\training",
+  "input_filename": "voltages_928.csv",
+  "label_filename": "binary_model.npy",
+  "model": {
+    "type": "voltage_to_volume",
+    "input_dim": 928,
+    "out_channels": 2,
+    "base_channels": 16
+  },
+  "batch_size": 2,
+  "epochs": 50,
+  "learning_rate": 0.0003,
+  "weight_decay": 1e-05,
+  "seed": 20300000,
+  "amp": true,
+  "grad_clip": 1.0,
+  "num_workers": 0,
+  "cpu_threads": 8,
+  "memory_format": "contiguous",
+  "device": "auto",
+  "early_stopping_patience": 10,
+  "early_stopping_min_delta": 0.0,
+  "dataset": {
+    "split_counts": [
+      4000,
+      500,
+      500
+    ],
+    "protocol_id": "STEP5_32"
+  },
+  "run_kind": "baseline",
+  "max_train_batches": null,
+  "max_val_batches": null,
+  "normalization_domain": "voltage_measurements",
+  "amp_enabled": false,
+  "device_used": "cpu"
+}

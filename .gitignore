@@ -5,6 +5,7 @@ model/dataset/dataset_eit_2ring16_5000
 model/dataset/dataset_eit_2ring16_interring_15000
 model/dataset/dataset_eit_2ring16_scales_70_84_100_5000
 model/dataset/reference_fem
+model/dataset/dataset_eit_STEP5_5000
 # Python
 __pycache__/
 *.pyc
