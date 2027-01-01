@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Tổng hợp kết quả EIT 3D — STEP5_32 (2 giai đoạn)</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#0f172a;background:#f8fafc;line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:16px 0}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px}
+.val{font-size:1.5rem;font-weight:700;color:#0f172a}
+.lbl{font-size:0.82rem;color:#64748b}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:16px;margin:16px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;font-size:0.9rem}
+th,td{padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{background:#f1f5f9;font-weight:600}
+.best{background:#fefce8;font-weight:600}
+.note{background:#eff6ff;border-left:4px solid #2563eb;padding:12px 14px;border-radius:6px;margin:16px 0}
+</style></head><body>
+<h1>Tổng hợp kết quả huấn luyện EIT 3D — <code>eit_STEP5_5000_2stage</code></h1>
+<p>Pipeline 2 giai đoạn (<code>jac_64.npy</code> → Residual 3D U-Net) trên dữ liệu <code>STEP5_32</code> (5.000 mẫu: 4.000 train / 500 val / 500 test), hoàn tất <b>20/20 epoch</b>.</p>
+
+<div class="grid">
+  <div class="card"><div class="lbl">Best Val Dice (Epoch 18)</div><div class="val">0.89188</div></div>
+  <div class="card"><div class="lbl">Best Val IoU (Epoch 18)</div><div class="val">0.80884</div></div>
+  <div class="card"><div class="lbl">Val Loss thấp nhất (Epoch 18)</div><div class="val">0.06026</div></div>
+  <div class="card"><div class="lbl">Sai số tâm 3D TB (Epoch 20)</div><div class="val">0.582 mm</div></div>
+  <div class="card"><div class="lbl">Sai số chiều cao Z MAE (Ep 20)</div><div class="val">2.52 mm</div></div>
+  <div class="card"><div class="lbl">Nhận diện mẫu rỗng (Ep 20)</div><div class="val">42 / 42 (100%)</div></div>
+</div>
+
+<h2>1. Biểu đồ quá trình huấn luyện (Epoch 1–20)</h2>
+<div class="charts"><svg viewBox="0 0 680 280" width="100%" style="background:#fff;border:1px solid #e2e8f0;border-radius:8px">
+<text x="340.0" y="22" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Quá trình Loss (Epoch 1–20)</text>
+<line x1="58" y1="244.0" x2="660" y2="244.0" stroke="#f1f5f9"/>
+<text x="52" y="248.0" text-anchor="end" font-size="10" fill="#64748b">0.052</text>
+<line x1="58" y1="192.0" x2="660" y2="192.0" stroke="#f1f5f9"/>
+<text x="52" y="196.0" text-anchor="end" font-size="10" fill="#64748b">0.080</text>
+<line x1="58" y1="140.0" x2="660" y2="140.0" stroke="#f1f5f9"/>
+<text x="52" y="144.0" text-anchor="end" font-size="10" fill="#64748b">0.107</text>
+<line x1="58" y1="88.0" x2="660" y2="88.0" stroke="#f1f5f9"/>
+<text x="52" y="92.0" text-anchor="end" font-size="10" fill="#64748b">0.135</text>
+<line x1="58" y1="36.0" x2="660" y2="36.0" stroke="#f1f5f9"/>
+<text x="52" y="40.0" text-anchor="end" font-size="10" fill="#64748b">0.163</text>
+<line x1="58.0" y1="36" x2="58.0" y2="244" stroke="#f8fafc"/>
+<text x="58.0" y="258" text-anchor="middle" font-size="10" fill="#64748b">1</text>
+<line x1="184.7" y1="36" x2="184.7" y2="244" stroke="#f8fafc"/>
+<text x="184.7" y="258" text-anchor="middle" font-size="10" fill="#64748b">5</text>
+<line x1="343.2" y1="36" x2="343.2" y2="244" stroke="#f8fafc"/>
+<text x="343.2" y="258" text-anchor="middle" font-size="10" fill="#64748b">10</text>
+<line x1="501.6" y1="36" x2="501.6" y2="244" stroke="#f8fafc"/>
+<text x="501.6" y="258" text-anchor="middle" font-size="10" fill="#64748b">15</text>
+<line x1="596.6" y1="36" x2="596.6" y2="244" stroke="#f8fafc"/>
+<text x="596.6" y="258" text-anchor="middle" font-size="10" fill="#64748b">18</text>
+<line x1="660.0" y1="36" x2="660.0" y2="244" stroke="#f8fafc"/>
+<text x="660.0" y="258" text-anchor="middle" font-size="10" fill="#64748b">20</text>
+<line x1="596.6" y1="36" x2="596.6" y2="244" stroke="#f59e0b" stroke-dasharray="4,3"/>
+<path d="M58.0,36.0 L89.7,101.3 L121.4,108.5 L153.1,159.7 L184.7,213.1 L216.4,218.1 L248.1,221.0 L279.8,225.2 L311.5,226.8 L343.2,229.3 L374.8,230.9 L406.5,232.6 L438.2,233.9 L469.9,235.7 L501.6,236.5 L533.3,238.8 L564.9,240.2 L596.6,241.3 L628.3,242.7 L660.0,244.0" fill="none" stroke="#2563eb" stroke-width="2"/>
+<rect x="68" y="266" width="12" height="3" fill="#2563eb"/>
+<text x="84" y="270" font-size="10" fill="#334155">Train Loss</text>
+<path d="M58.0,97.2 L89.7,120.8 L121.4,125.4 L153.1,210.6 L184.7,214.1 L216.4,217.2 L248.1,218.7 L279.8,221.5 L311.5,222.5 L343.2,224.2 L374.8,222.6 L406.5,225.7 L438.2,218.5 L469.9,227.9 L501.6,227.1 L533.3,228.6 L564.9,228.1 L596.6,228.8 L628.3,227.1 L660.0,227.6" fill="none" stroke="#dc2626" stroke-width="2"/>
+<rect x="203" y="266" width="12" height="3" fill="#dc2626"/>
+<text x="219" y="270" font-size="10" fill="#334155">Val Loss</text>
+</svg><svg viewBox="0 0 680 280" width="100%" style="background:#fff;border:1px solid #e2e8f0;border-radius:8px">
+<text x="340.0" y="22" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Quá trình Dice & IoU (Epoch 1–20)</text>
+<line x1="58" y1="244.0" x2="660" y2="244.0" stroke="#f1f5f9"/>
+<text x="52" y="248.0" text-anchor="end" font-size="10" fill="#64748b">0.735</text>
+<line x1="58" y1="192.0" x2="660" y2="192.0" stroke="#f1f5f9"/>
+<text x="52" y="196.0" text-anchor="end" font-size="10" fill="#64748b">0.778</text>
+<line x1="58" y1="140.0" x2="660" y2="140.0" stroke="#f1f5f9"/>
+<text x="52" y="144.0" text-anchor="end" font-size="10" fill="#64748b">0.821</text>
+<line x1="58" y1="88.0" x2="660" y2="88.0" stroke="#f1f5f9"/>
+<text x="52" y="92.0" text-anchor="end" font-size="10" fill="#64748b">0.864</text>
+<line x1="58" y1="36.0" x2="660" y2="36.0" stroke="#f1f5f9"/>
+<text x="52" y="40.0" text-anchor="end" font-size="10" fill="#64748b">0.907</text>
+<line x1="58.0" y1="36" x2="58.0" y2="244" stroke="#f8fafc"/>
+<text x="58.0" y="258" text-anchor="middle" font-size="10" fill="#64748b">1</text>
+<line x1="184.7" y1="36" x2="184.7" y2="244" stroke="#f8fafc"/>
+<text x="184.7" y="258" text-anchor="middle" font-size="10" fill="#64748b">5</text>
+<line x1="343.2" y1="36" x2="343.2" y2="244" stroke="#f8fafc"/>
+<text x="343.2" y="258" text-anchor="middle" font-size="10" fill="#64748b">10</text>
+<line x1="501.6" y1="36" x2="501.6" y2="244" stroke="#f8fafc"/>
+<text x="501.6" y="258" text-anchor="middle" font-size="10" fill="#64748b">15</text>
+<line x1="596.6" y1="36" x2="596.6" y2="244" stroke="#f8fafc"/>
+<text x="596.6" y="258" text-anchor="middle" font-size="10" fill="#64748b">18</text>
+<line x1="660.0" y1="36" x2="660.0" y2="244" stroke="#f8fafc"/>
+<text x="660.0" y="258" text-anchor="middle" font-size="10" fill="#64748b">20</text>
+<line x1="596.6" y1="36" x2="596.6" y2="244" stroke="#f59e0b" stroke-dasharray="4,3"/>
+<path d="M58.0,143.7 L89.7,93.6 L121.4,84.6 L153.1,78.8 L184.7,70.7 L216.4,65.3 L248.1,61.5 L279.8,57.5 L311.5,55.7 L343.2,52.9 L374.8,51.2 L406.5,49.2 L438.2,47.5 L469.9,45.5 L501.6,44.6 L533.3,42.0 L564.9,40.4 L596.6,39.2 L628.3,37.5 L660.0,36.0" fill="none" stroke="#2563eb" stroke-width="2"/>
+<rect x="68" y="266" width="12" height="3" fill="#2563eb"/>
+<text x="84" y="270" font-size="10" fill="#334155">Train Dice</text>
+<path d="M58.0,113.3 L89.7,91.0 L121.4,88.2 L153.1,73.9 L184.7,70.6 L216.4,67.0 L248.1,65.4 L279.8,62.3 L311.5,61.2 L343.2,59.4 L374.8,61.2 L406.5,57.8 L438.2,65.5 L469.9,55.2 L501.6,56.3 L533.3,54.5 L564.9,54.9 L596.6,54.2 L628.3,56.1 L660.0,55.2" fill="none" stroke="#16a34a" stroke-width="2"/>
+<rect x="203" y="266" width="12" height="3" fill="#16a34a"/>
+<text x="219" y="270" font-size="10" fill="#334155">Val Dice</text>
+<path d="M58.0,244.0 L89.7,208.7 L121.4,203.3 L153.1,185.3 L184.7,180.3 L216.4,174.6 L248.1,172.1 L279.8,167.3 L311.5,165.4 L343.2,162.6 L374.8,165.4 L406.5,160.1 L438.2,172.1 L469.9,155.9 L501.6,157.9 L533.3,154.9 L564.9,155.7 L596.6,154.5 L628.3,157.3 L660.0,156.1" fill="none" stroke="#9333ea" stroke-width="2"/>
+<rect x="338" y="266" width="12" height="3" fill="#9333ea"/>
+<text x="354" y="270" font-size="10" fill="#334155">Val IoU</text>
+</svg></div>
+
+<h2>2. Phân phối chỉ số trên 458 mẫu có vật thể (Validation Epoch 20)</h2>
+<table>
+<tr><th>Chỉ số</th><th>Mean</th><th>Median</th><th>Std</th><th>P10</th><th>P90</th><th>Min</th><th>Max</th></tr>
+<tr><td>Dice</td><td>0.8810</td><td>0.8904</td><td>0.0432</td><td>0.8205</td><td>0.9265</td><td>0.6244</td><td>0.9431</td></tr>
+<tr><td>IoU</td><td>0.7899</td><td>0.8025</td><td>0.0659</td><td>0.6956</td><td>0.8630</td><td>0.4539</td><td>0.8924</td></tr>
+<tr><td>Sai số tâm 3D (mm)</td><td>0.582</td><td>0.528</td><td>0.312</td><td>0.233</td><td>1.000</td><td>0.065</td><td>1.988</td></tr>
+<tr><td>Sai số chiều cao Z (mm)</td><td>2.75</td><td>3.12</td><td>2.17</td><td>0.00</td><td>6.25</td><td>0.00</td><td>9.38</td></tr>
+</table>
+
+<h2>3. Bảng lịch sử huấn luyện từng epoch</h2>
+<table>
+<tr><th>Epoch</th><th>LR</th><th>Train Loss</th><th>Train Dice</th><th>Val Loss</th><th>Val Dice</th><th>Val IoU</th><th>Val Prec</th><th>Val Rec</th></tr>
+<tr><td>1</td><td>3.0e-04</td><td>0.16283</td><td>0.81779</td><td>0.13028</td><td>0.84299</td><td>0.73477</td><td>0.90925</td><td>0.79237</td></tr>
+<tr><td>2</td><td>3.0e-04</td><td>0.12808</td><td>0.85924</td><td>0.11770</td><td>0.86139</td><td>0.76399</td><td>0.85695</td><td>0.87168</td></tr>
+<tr><td>3</td><td>3.0e-04</td><td>0.12424</td><td>0.86670</td><td>0.11526</td><td>0.86375</td><td>0.76846</td><td>0.84498</td><td>0.88910</td></tr>
+<tr><td>4</td><td>3.0e-04</td><td>0.09702</td><td>0.87153</td><td>0.06994</td><td>0.87560</td><td>0.78339</td><td>0.87511</td><td>0.88138</td></tr>
+<tr><td>5</td><td>3.0e-04</td><td>0.06859</td><td>0.87818</td><td>0.06808</td><td>0.87829</td><td>0.78753</td><td>0.89588</td><td>0.86605</td></tr>
+<tr><td>6</td><td>3.0e-04</td><td>0.06593</td><td>0.88267</td><td>0.06641</td><td>0.88127</td><td>0.79221</td><td>0.87567</td><td>0.89236</td></tr>
+<tr><td>7</td><td>3.0e-04</td><td>0.06440</td><td>0.88586</td><td>0.06559</td><td>0.88263</td><td>0.79432</td><td>0.87932</td><td>0.89011</td></tr>
+<tr><td>8</td><td>3.0e-04</td><td>0.06214</td><td>0.88913</td><td>0.06413</td><td>0.88516</td><td>0.79827</td><td>0.87562</td><td>0.89961</td></tr>
+<tr><td>9</td><td>3.0e-04</td><td>0.06128</td><td>0.89063</td><td>0.06359</td><td>0.88605</td><td>0.79984</td><td>0.87270</td><td>0.90439</td></tr>
+<tr><td>10</td><td>3.0e-04</td><td>0.05996</td><td>0.89295</td><td>0.06268</td><td>0.88759</td><td>0.80212</td><td>0.88582</td><td>0.89369</td></tr>
+<tr><td>11</td><td>3.0e-04</td><td>0.05914</td><td>0.89437</td><td>0.06353</td><td>0.88609</td><td>0.79980</td><td>0.87101</td><td>0.90650</td></tr>
+<tr><td>12</td><td>3.0e-04</td><td>0.05822</td><td>0.89602</td><td>0.06189</td><td>0.88892</td><td>0.80419</td><td>0.88846</td><td>0.89311</td></tr>
+<tr><td>13</td><td>3.0e-04</td><td>0.05752</td><td>0.89745</td><td>0.06573</td><td>0.88251</td><td>0.79432</td><td>0.84638</td><td>0.92673</td></tr>
+<tr><td>14</td><td>3.0e-04</td><td>0.05654</td><td>0.89906</td><td>0.06074</td><td>0.89104</td><td>0.80768</td><td>0.88422</td><td>0.90164</td></tr>
+<tr><td>15</td><td>3.0e-04</td><td>0.05613</td><td>0.89986</td><td>0.06117</td><td>0.89011</td><td>0.80606</td><td>0.89422</td><td>0.89016</td></tr>
+<tr><td>16</td><td>3.0e-04</td><td>0.05491</td><td>0.90197</td><td>0.06034</td><td>0.89163</td><td>0.80852</td><td>0.87862</td><td>0.90855</td></tr>
+<tr><td>17</td><td>3.0e-04</td><td>0.05419</td><td>0.90327</td><td>0.06061</td><td>0.89128</td><td>0.80789</td><td>0.89290</td><td>0.89298</td></tr>
+<tr class="best"><td>18</td><td>3.0e-04</td><td>0.05361</td><td>0.90431</td><td>0.06026</td><td>0.89188</td><td>0.80884</td><td>0.88717</td><td>0.90045</td></tr>
+<tr><td>19</td><td>3.0e-04</td><td>0.05285</td><td>0.90567</td><td>0.06113</td><td>0.89034</td><td>0.80650</td><td>0.89737</td><td>0.88714</td></tr>
+<tr><td>20</td><td>3.0e-04</td><td>0.05215</td><td>0.90694</td><td>0.06089</td><td>0.89101</td><td>0.80752</td><td>0.87350</td><td>0.91288</td></tr>
+</table>
+
+<div class="note">
+<b>Xuất ảnh mô phỏng 2D/3D trên tập Test:</b> Chạy file <code>xuat_ket_qua_2d_3d.ps1</code> trong thư mục này bằng PowerShell (Windows) để chạy suy luận trên tập test 500 mẫu và tự động sinh ảnh lát cắt 2D, bề mặt 3D, file <code>.obj</code>, <code>.vti</code> và báo cáo <code>report_3d/index.html</code>.
+</div>
+</body></html>

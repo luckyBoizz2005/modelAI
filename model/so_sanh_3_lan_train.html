@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>So sánh chi tiết 3 mô hình EIT 3D đã huấn luyện</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 1220px; margin: 28px auto; padding: 0 18px; color: #0f172a; background: #f8fafc; line-height: 1.55; }
+  h1 { font-size: 1.7rem; margin-bottom: 4px; }
+  h2 { font-size: 1.25rem; margin-top: 28px; border-bottom: 2px solid #e2e8f0; padding-bottom: 6px; }
+  .sub { color: #475569; margin-bottom: 20px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 16px 0; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; border-top: 4px solid #cbd5e1; }
+  .c1 { border-top-color: #2563eb; }
+  .c2 { border-top-color: #ea580c; }
+  .c3 { border-top-color: #16a34a; }
+  .tag { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; }
+  .t1 { background: #dbeafe; color: #1d4ed8; }
+  .t2 { background: #ffedd5; color: #c2410c; }
+  .t3 { background: #dcfce7; color: #15803d; }
+  .big { font-size: 1.55rem; font-weight: 700; margin: 4px 0; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; font-size: 0.9rem; margin: 12px 0; }
+  th, td { padding: 9px 11px; border-bottom: 1px solid #e2e8f0; text-align: center; }
+  th:first-child, td:first-child { text-align: left; font-weight: 500; }
+  th { background: #f1f5f9; font-weight: 600; color: #1e293b; }
+  tr:hover td { background: #f8fafc; }
+  .win { font-weight: 700; color: #15803d; background: #f0fdf4; }
+  .box { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .warn { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 12px 16px; border-radius: 6px; margin: 14px 0; }
+  ul { margin: 8px 0 8px 20px; }
+  code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 0.88em; }
+</style>
+</head>
+<body>
+
+<h1>So Sánh Chi Tiết 3 Mô Hình EIT 3D Đã Huấn Luyện</h1>
+<div class="sub">Nhánh <code>another-model</code> • Đối chiếu trực tiếp 2 lần train trước (<code>eit_interring_15000_best_epoch18.zip</code>, <code>eit_STEP5_5000_direct_cpu.zip</code>) và lần train mới nhất (<code>eit_STEP5_5000_2stage</code>).</div>
+
+<div class="cards">
+  <div class="card c1">
+    <span class="tag t1">Lần 1 • 15k JAC (2-stage)</span>
+    <div><b>eit_interring_15000_cuda</b></div>
+    <div class="big">Dice 0.90445 <small style="font-size:0.85rem;color:#64748b">(Ep 18/50)</small></div>
+    <div>IoU: <b>0.82952</b> • Loss: <b>0.05392</b></div>
+    <div style="font-size:0.85rem;color:#475569;margin-top:6px">864 phép đo liên vòng • 15.000 mẫu (train vật lớn 0.75–1.0) • GPU CUDA</div>
+  </div>
+  <div class="card c2">
+    <span class="tag t2">Lần 2 • STEP5 5k (1-stage Direct)</span>
+    <div><b>eit_STEP5_5000_direct_cpu</b></div>
+    <div class="big">Dice 0.86378 <small style="font-size:0.85rem;color:#64748b">(Ep 9/11)</small></div>
+    <div>IoU: <b>0.76630</b> • Loss: <b>0.11878</b></div>
+    <div style="font-size:0.85rem;color:#475569;margin-top:6px">928 phép đo <code>STEP5_32</code> • 5.000 mẫu (đa scale 0.7–1.0) • CPU</div>
+  </div>
+  <div class="card c3">
+    <span class="tag t3">Lần 3 (MỚI) • STEP5 5k (2-stage JAC)</span>
+    <div><b>eit_STEP5_5000_2stage</b></div>
+    <div class="big">Dice 0.89188 <small style="font-size:0.85rem;color:#64748b">(Ep 18/20)</small></div>
+    <div>IoU: <b>0.80884</b> • Loss: <b>0.06026</b></div>
+    <div style="font-size:0.85rem;color:#475569;margin-top:6px">928 phép đo <code>STEP5_32</code> • 5.000 mẫu (đa scale 0.7–1.0) • CPU</div>
+  </div>
+</div>
+
+<h2>1. Biểu đồ giảm Loss &amp; tăng Dice qua các Epoch (3 mô hình)</h2>
+<div class="charts">
+  <svg viewBox="0 0 640 300" width="100%" style="background:#fff;border:1px solid #e2e8f0;border-radius:10px">
+<text x="320.0" y="22" text-anchor="middle" font-size="13.5" font-weight="600" fill="#0f172a">Đồ thị giảm Train Loss theo Epoch (3 mô hình)</text>
+<line x1="58" y1="256.0" x2="620" y2="256.0" stroke="#f1f5f9"/>
+<text x="52" y="260.0" text-anchor="end" font-size="10" fill="#64748b">0.040</text>
+<line x1="58" y1="201.5" x2="620" y2="201.5" stroke="#f1f5f9"/>
+<text x="52" y="205.5" text-anchor="end" font-size="10" fill="#64748b">0.076</text>
+<line x1="58" y1="147.0" x2="620" y2="147.0" stroke="#f1f5f9"/>
+<text x="52" y="151.0" text-anchor="end" font-size="10" fill="#64748b">0.112</text>
+<line x1="58" y1="92.5" x2="620" y2="92.5" stroke="#f1f5f9"/>
+<text x="52" y="96.5" text-anchor="end" font-size="10" fill="#64748b">0.149</text>
+<line x1="58" y1="38.0" x2="620" y2="38.0" stroke="#f1f5f9"/>
+<text x="52" y="42.0" text-anchor="end" font-size="10" fill="#64748b">0.185</text>
+<line x1="58.0" y1="38" x2="58.0" y2="256" stroke="#f8fafc"/>
+<text x="58.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">1</text>
+<line x1="103.9" y1="38" x2="103.9" y2="256" stroke="#f8fafc"/>
+<text x="103.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">5</text>
+<line x1="161.2" y1="38" x2="161.2" y2="256" stroke="#f8fafc"/>
+<text x="161.2" y="270" text-anchor="middle" font-size="10" fill="#64748b">10</text>
+<line x1="218.6" y1="38" x2="218.6" y2="256" stroke="#f8fafc"/>
+<text x="218.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">15</text>
+<line x1="275.9" y1="38" x2="275.9" y2="256" stroke="#f8fafc"/>
+<text x="275.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">20</text>
+<line x1="390.6" y1="38" x2="390.6" y2="256" stroke="#f8fafc"/>
+<text x="390.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">30</text>
+<line x1="505.3" y1="38" x2="505.3" y2="256" stroke="#f8fafc"/>
+<text x="505.3" y="270" text-anchor="middle" font-size="10" fill="#64748b">40</text>
+<line x1="620.0" y1="38" x2="620.0" y2="256" stroke="#f8fafc"/>
+<text x="620.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">50</text>
+<path d="M58.0,106.2 L69.5,133.4 L80.9,139.9 L92.4,151.0 L103.9,220.5 L115.3,223.1 L126.8,225.8 L138.3,227.8 L149.8,229.7 L161.2,231.0 L172.7,232.1 L184.2,233.6 L195.6,234.7 L207.1,235.9 L218.6,237.0 L230.0,242.0 L241.5,243.2 L253.0,244.1 L264.4,244.7 L275.9,245.3 L287.4,245.8 L298.9,246.4 L310.3,246.9 L321.8,247.4 L333.3,247.8 L344.7,248.2 L356.2,248.6 L367.7,248.9 L379.1,249.3 L390.6,249.6 L402.1,251.3 L413.6,251.7 L425.0,251.9 L436.5,252.1 L448.0,252.3 L459.4,252.5 L470.9,252.6 L482.4,252.8 L493.8,252.9 L505.3,253.1 L516.8,253.5 L528.2,253.6 L539.7,253.7 L551.2,253.8 L562.7,253.8 L574.1,253.9 L585.6,253.9 L597.1,254.0 L608.5,254.0 L620.0,254.1" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+<rect x="58" y="279" width="14" height="3.5" fill="#2563eb"/>
+<text x="76" y="283" font-size="10.5" fill="#334155">M1: Inter-ring 15k (2-stage, 50 ep)</text>
+<path d="M58.0,50.6 L69.5,88.7 L80.9,101.4 L92.4,110.8 L103.9,116.0 L115.3,119.5 L126.8,121.2 L138.3,123.7 L149.8,125.1 L161.2,126.3 L172.7,127.1" fill="none" stroke="#ea580c" stroke-width="2.2"/>
+<rect x="338" y="279" width="14" height="3.5" fill="#ea580c"/>
+<text x="356" y="283" font-size="10.5" fill="#334155">M2: STEP5 5k Direct (1-stage, 11 ep)</text>
+<path d="M58.0,71.3 L69.5,123.6 L80.9,129.4 L92.4,170.3 L103.9,213.0 L115.3,217.0 L126.8,219.3 L138.3,222.7 L149.8,224.0 L161.2,226.0 L172.7,227.2 L184.2,228.6 L195.6,229.7 L207.1,231.1 L218.6,231.7 L230.0,233.6 L241.5,234.7 L253.0,235.5 L264.4,236.7 L275.9,237.7" fill="none" stroke="#16a34a" stroke-width="2.2"/>
+<rect x="58" y="291" width="14" height="3.5" fill="#16a34a"/>
+<text x="76" y="295" font-size="10.5" fill="#334155">M3: STEP5 5k 2-Stage (MỚI, 20 ep)</text>
+</svg>
+  <svg viewBox="0 0 640 300" width="100%" style="background:#fff;border:1px solid #e2e8f0;border-radius:10px">
+<text x="320.0" y="22" text-anchor="middle" font-size="13.5" font-weight="600" fill="#0f172a">Đồ thị giảm Validation Loss theo Epoch (3 mô hình)</text>
+<line x1="58" y1="256.0" x2="620" y2="256.0" stroke="#f1f5f9"/>
+<text x="52" y="260.0" text-anchor="end" font-size="10" fill="#64748b">0.050</text>
+<line x1="58" y1="201.5" x2="620" y2="201.5" stroke="#f1f5f9"/>
+<text x="52" y="205.5" text-anchor="end" font-size="10" fill="#64748b">0.076</text>
+<line x1="58" y1="147.0" x2="620" y2="147.0" stroke="#f1f5f9"/>
+<text x="52" y="151.0" text-anchor="end" font-size="10" fill="#64748b">0.103</text>
+<line x1="58" y1="92.5" x2="620" y2="92.5" stroke="#f1f5f9"/>
+<text x="52" y="96.5" text-anchor="end" font-size="10" fill="#64748b">0.129</text>
+<line x1="58" y1="38.0" x2="620" y2="38.0" stroke="#f1f5f9"/>
+<text x="52" y="42.0" text-anchor="end" font-size="10" fill="#64748b">0.155</text>
+<line x1="58.0" y1="38" x2="58.0" y2="256" stroke="#f8fafc"/>
+<text x="58.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">1</text>
+<line x1="103.9" y1="38" x2="103.9" y2="256" stroke="#f8fafc"/>
+<text x="103.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">5</text>
+<line x1="161.2" y1="38" x2="161.2" y2="256" stroke="#f8fafc"/>
+<text x="161.2" y="270" text-anchor="middle" font-size="10" fill="#64748b">10</text>
+<line x1="218.6" y1="38" x2="218.6" y2="256" stroke="#f8fafc"/>
+<text x="218.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">15</text>
+<line x1="275.9" y1="38" x2="275.9" y2="256" stroke="#f8fafc"/>
+<text x="275.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">20</text>
+<line x1="390.6" y1="38" x2="390.6" y2="256" stroke="#f8fafc"/>
+<text x="390.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">30</text>
+<line x1="505.3" y1="38" x2="505.3" y2="256" stroke="#f8fafc"/>
+<text x="505.3" y="270" text-anchor="middle" font-size="10" fill="#64748b">40</text>
+<line x1="620.0" y1="38" x2="620.0" y2="256" stroke="#f8fafc"/>
+<text x="620.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">50</text>
+<path d="M58.0,93.1 L69.5,104.2 L80.9,105.2 L92.4,225.4 L103.9,232.4 L115.3,232.8 L126.8,237.3 L138.3,236.7 L149.8,236.7 L161.2,241.3 L172.7,239.0 L184.2,241.6 L195.6,243.4 L207.1,242.8 L218.6,243.9 L230.0,246.2 L241.5,247.5 L253.0,247.9 L264.4,247.7 L275.9,247.1 L287.4,246.8 L298.9,247.3 L310.3,247.3 L321.8,246.1 L333.3,246.7 L344.7,245.4 L356.2,245.4 L367.7,246.1 L379.1,245.5 L390.6,246.5 L402.1,246.9 L413.6,246.3 L425.0,246.6 L436.5,246.3 L448.0,246.1 L459.4,246.6 L470.9,246.3 L482.4,246.5 L493.8,246.5 L505.3,246.2 L516.8,246.5 L528.2,246.2 L539.7,246.2 L551.2,246.1 L562.7,246.1 L574.1,246.2 L585.6,246.2 L597.1,246.1 L608.5,246.0 L620.0,245.8" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+<rect x="58" y="279" width="14" height="3.5" fill="#2563eb"/>
+<text x="76" y="283" font-size="10.5" fill="#334155">M1: Inter-ring 15k (2-stage, 50 ep)</text>
+<path d="M58.0,52.1 L69.5,73.6 L80.9,84.0 L92.4,96.8 L103.9,99.6 L115.3,104.2 L126.8,103.7 L138.3,111.5 L149.8,113.2 L161.2,111.4 L172.7,113.4" fill="none" stroke="#ea580c" stroke-width="2.2"/>
+<rect x="338" y="279" width="14" height="3.5" fill="#ea580c"/>
+<text x="356" y="283" font-size="10.5" fill="#334155">M2: STEP5 5k Direct (1-stage, 11 ep)</text>
+<path d="M58.0,89.3 L69.5,115.4 L80.9,120.5 L92.4,214.6 L103.9,218.5 L115.3,221.9 L126.8,223.6 L138.3,226.7 L149.8,227.8 L161.2,229.7 L172.7,227.9 L184.2,231.3 L195.6,223.3 L207.1,233.7 L218.6,232.8 L230.0,234.5 L241.5,234.0 L253.0,234.7 L264.4,232.9 L275.9,233.4" fill="none" stroke="#16a34a" stroke-width="2.2"/>
+<rect x="58" y="291" width="14" height="3.5" fill="#16a34a"/>
+<text x="76" y="295" font-size="10.5" fill="#334155">M3: STEP5 5k 2-Stage (MỚI, 20 ep)</text>
+</svg>
+  <svg viewBox="0 0 640 300" width="100%" style="background:#fff;border:1px solid #e2e8f0;border-radius:10px">
+<text x="320.0" y="22" text-anchor="middle" font-size="13.5" font-weight="600" fill="#0f172a">So sánh Train Dice theo Epoch (3 mô hình)</text>
+<line x1="58" y1="256.0" x2="620" y2="256.0" stroke="#f1f5f9"/>
+<text x="52" y="260.0" text-anchor="end" font-size="10" fill="#64748b">0.770</text>
+<line x1="58" y1="201.5" x2="620" y2="201.5" stroke="#f1f5f9"/>
+<text x="52" y="205.5" text-anchor="end" font-size="10" fill="#64748b">0.811</text>
+<line x1="58" y1="147.0" x2="620" y2="147.0" stroke="#f1f5f9"/>
+<text x="52" y="151.0" text-anchor="end" font-size="10" fill="#64748b">0.853</text>
+<line x1="58" y1="92.5" x2="620" y2="92.5" stroke="#f1f5f9"/>
+<text x="52" y="96.5" text-anchor="end" font-size="10" fill="#64748b">0.894</text>
+<line x1="58" y1="38.0" x2="620" y2="38.0" stroke="#f1f5f9"/>
+<text x="52" y="42.0" text-anchor="end" font-size="10" fill="#64748b">0.935</text>
+<line x1="58.0" y1="38" x2="58.0" y2="256" stroke="#f8fafc"/>
+<text x="58.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">1</text>
+<line x1="103.9" y1="38" x2="103.9" y2="256" stroke="#f8fafc"/>
+<text x="103.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">5</text>
+<line x1="161.2" y1="38" x2="161.2" y2="256" stroke="#f8fafc"/>
+<text x="161.2" y="270" text-anchor="middle" font-size="10" fill="#64748b">10</text>
+<line x1="218.6" y1="38" x2="218.6" y2="256" stroke="#f8fafc"/>
+<text x="218.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">15</text>
+<line x1="275.9" y1="38" x2="275.9" y2="256" stroke="#f8fafc"/>
+<text x="275.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">20</text>
+<line x1="390.6" y1="38" x2="390.6" y2="256" stroke="#f8fafc"/>
+<text x="390.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">30</text>
+<line x1="505.3" y1="38" x2="505.3" y2="256" stroke="#f8fafc"/>
+<text x="505.3" y="270" text-anchor="middle" font-size="10" fill="#64748b">40</text>
+<line x1="620.0" y1="38" x2="620.0" y2="256" stroke="#f8fafc"/>
+<text x="620.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">50</text>
+<path d="M58.0,172.4 L69.5,138.1 L80.9,135.0 L92.4,118.7 L103.9,100.6 L115.3,96.6 L126.8,92.7 L138.3,89.6 L149.8,86.7 L161.2,84.7 L172.7,82.9 L184.2,80.7 L195.6,78.9 L207.1,76.9 L218.6,75.3 L230.0,67.5 L241.5,65.6 L253.0,64.3 L264.4,63.3 L275.9,62.2 L287.4,61.4 L298.9,60.5 L310.3,59.8 L321.8,59.0 L333.3,58.4 L344.7,57.7 L356.2,57.2 L367.7,56.6 L379.1,56.1 L390.6,55.5 L402.1,52.9 L413.6,52.3 L425.0,51.8 L436.5,51.5 L448.0,51.2 L459.4,50.9 L470.9,50.7 L482.4,50.4 L493.8,50.2 L505.3,50.0 L516.8,49.2 L528.2,49.0 L539.7,48.8 L551.2,48.7 L562.7,48.6 L574.1,48.5 L585.6,48.4 L597.1,48.3 L608.5,48.2 L620.0,48.1" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+<rect x="58" y="279" width="14" height="3.5" fill="#2563eb"/>
+<text x="76" y="283" font-size="10.5" fill="#334155">M1: Inter-ring 15k (2-stage, 50 ep)</text>
+<path d="M58.0,249.8 L69.5,188.9 L80.9,168.9 L92.4,154.4 L103.9,146.3 L115.3,140.9 L126.8,138.4 L138.3,134.5 L149.8,132.4 L161.2,130.6 L172.7,129.5" fill="none" stroke="#ea580c" stroke-width="2.2"/>
+<rect x="338" y="279" width="14" height="3.5" fill="#ea580c"/>
+<text x="356" y="283" font-size="10.5" fill="#334155">M2: STEP5 5k Direct (1-stage, 11 ep)</text>
+<path d="M58.0,192.9 L69.5,138.1 L80.9,128.2 L92.4,121.9 L103.9,113.1 L115.3,107.1 L126.8,102.9 L138.3,98.6 L149.8,96.6 L161.2,93.6 L172.7,91.7 L184.2,89.5 L195.6,87.6 L207.1,85.5 L218.6,84.4 L230.0,81.6 L241.5,79.9 L253.0,78.5 L264.4,76.8 L275.9,75.1" fill="none" stroke="#16a34a" stroke-width="2.2"/>
+<rect x="58" y="291" width="14" height="3.5" fill="#16a34a"/>
+<text x="76" y="295" font-size="10.5" fill="#334155">M3: STEP5 5k 2-Stage (MỚI, 20 ep)</text>
+</svg>
+  <svg viewBox="0 0 640 300" width="100%" style="background:#fff;border:1px solid #e2e8f0;border-radius:10px">
+<text x="320.0" y="22" text-anchor="middle" font-size="13.5" font-weight="600" fill="#0f172a">So sánh Validation Dice theo Epoch</text>
+<line x1="58" y1="256.0" x2="620" y2="256.0" stroke="#f1f5f9"/>
+<text x="52" y="260.0" text-anchor="end" font-size="10" fill="#64748b">0.800</text>
+<line x1="58" y1="201.5" x2="620" y2="201.5" stroke="#f1f5f9"/>
+<text x="52" y="205.5" text-anchor="end" font-size="10" fill="#64748b">0.830</text>
+<line x1="58" y1="147.0" x2="620" y2="147.0" stroke="#f1f5f9"/>
+<text x="52" y="151.0" text-anchor="end" font-size="10" fill="#64748b">0.860</text>
+<line x1="58" y1="92.5" x2="620" y2="92.5" stroke="#f1f5f9"/>
+<text x="52" y="96.5" text-anchor="end" font-size="10" fill="#64748b">0.890</text>
+<line x1="58" y1="38.0" x2="620" y2="38.0" stroke="#f1f5f9"/>
+<text x="52" y="42.0" text-anchor="end" font-size="10" fill="#64748b">0.920</text>
+<line x1="58.0" y1="38" x2="58.0" y2="256" stroke="#f8fafc"/>
+<text x="58.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">1</text>
+<line x1="103.9" y1="38" x2="103.9" y2="256" stroke="#f8fafc"/>
+<text x="103.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">5</text>
+<line x1="161.2" y1="38" x2="161.2" y2="256" stroke="#f8fafc"/>
+<text x="161.2" y="270" text-anchor="middle" font-size="10" fill="#64748b">10</text>
+<line x1="218.6" y1="38" x2="218.6" y2="256" stroke="#f8fafc"/>
+<text x="218.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">15</text>
+<line x1="275.9" y1="38" x2="275.9" y2="256" stroke="#f8fafc"/>
+<text x="275.9" y="270" text-anchor="middle" font-size="10" fill="#64748b">20</text>
+<line x1="390.6" y1="38" x2="390.6" y2="256" stroke="#f8fafc"/>
+<text x="390.6" y="270" text-anchor="middle" font-size="10" fill="#64748b">30</text>
+<line x1="505.3" y1="38" x2="505.3" y2="256" stroke="#f8fafc"/>
+<text x="505.3" y="270" text-anchor="middle" font-size="10" fill="#64748b">40</text>
+<line x1="620.0" y1="38" x2="620.0" y2="256" stroke="#f8fafc"/>
+<text x="620.0" y="270" text-anchor="middle" font-size="10" fill="#64748b">50</text>
+<path d="M58.0,154.5 L69.5,116.5 L80.9,125.3 L92.4,99.8 L103.9,90.2 L115.3,87.8 L126.8,83.0 L138.3,83.7 L149.8,82.9 L161.2,76.4 L172.7,79.8 L184.2,75.6 L195.6,73.5 L207.1,74.0 L218.6,72.5 L230.0,68.8 L241.5,66.8 L253.0,66.3 L264.4,66.6 L275.9,67.4 L287.4,67.9 L298.9,67.2 L310.3,67.3 L321.8,68.9 L333.3,68.0 L344.7,69.8 L356.2,69.9 L367.7,68.8 L379.1,70.0 L390.6,68.1 L402.1,67.7 L413.6,68.5 L425.0,68.0 L436.5,68.5 L448.0,68.9 L459.4,68.0 L470.9,68.5 L482.4,68.1 L493.8,68.2 L505.3,68.5 L516.8,68.1 L528.2,68.6 L539.7,68.7 L551.2,68.7 L562.7,68.8 L574.1,68.4 L585.6,68.4 L597.1,68.6 L608.5,68.8 L620.0,69.1" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+<rect x="58" y="279" width="14" height="3.5" fill="#2563eb"/>
+<text x="76" y="283" font-size="10.5" fill="#334155">M1: Inter-ring 15k (2-stage, 50 ep)</text>
+<path d="M58.0,234.1 L69.5,201.7 L80.9,185.4 L92.4,165.1 L103.9,161.3 L115.3,153.3 L126.8,155.3 L138.3,143.4 L149.8,140.1 L161.2,143.3 L172.7,140.3" fill="none" stroke="#ea580c" stroke-width="2.2"/>
+<rect x="338" y="279" width="14" height="3.5" fill="#ea580c"/>
+<text x="356" y="283" font-size="10.5" fill="#334155">M2: STEP5 5k Direct (1-stage, 11 ep)</text>
+<path d="M58.0,177.9 L69.5,144.5 L80.9,140.2 L92.4,118.7 L103.9,113.8 L115.3,108.4 L126.8,105.9 L138.3,101.3 L149.8,99.7 L161.2,96.9 L172.7,99.6 L184.2,94.5 L195.6,106.1 L207.1,90.6 L218.6,92.3 L230.0,89.5 L241.5,90.2 L253.0,89.1 L264.4,91.9 L275.9,90.7" fill="none" stroke="#16a34a" stroke-width="2.2"/>
+<rect x="58" y="291" width="14" height="3.5" fill="#16a34a"/>
+<text x="76" y="295" font-size="10.5" fill="#334155">M3: STEP5 5k 2-Stage (MỚI, 20 ep)</text>
+</svg>
+</div>
+
+<h2>2. Bảng so sánh cấu hình, giao thức &amp; kiến trúc</h2>
+<table>
+  <tr>
+    <th>Hạng mục</th>
+    <th>Lần 1: Inter-ring 15k (2-stage)</th>
+    <th>Lần 2: STEP5 5k Direct (1-stage)</th>
+    <th>Lần 3 (MỚI): STEP5 5k (2-stage)</th>
+  </tr>
+  <tr>
+    <td>Pipeline</td>
+    <td>2 giai đoạn: Điện áp → JAC → 3D U-Net</td>
+    <td>1 giai đoạn: Điện áp thô → Thể tích 3D</td>
+    <td>2 giai đoạn: Điện áp → JAC → 3D U-Net</td>
+  </tr>
+  <tr>
+    <td>Đầu vào</td>
+    <td><code>jac_64.npy</code> (1×64×64×64)</td>
+    <td><code>voltages_928.csv</code> (vector 928)</td>
+    <td><code>jac_64.npy</code> (1×64×64×64)</td>
+  </tr>
+  <tr>
+    <td>Giao thức đo EIT</td>
+    <td><code>BASELINE</code> liên vòng: 32 bơm kề × 27 đo = <b>864 phép đo</b></td>
+    <td><code>STEP5_32</code>: 32 bơm bước 5 × 29 đo = <b>928 phép đo</b></td>
+    <td><code>STEP5_32</code>: 32 bơm bước 5 × 29 đo = <b>928 phép đo</b></td>
+  </tr>
+  <tr>
+    <td>Kiến trúc &amp; Tham số</td>
+    <td><code>ResidualUNet3D</code> (<b>1.347.538</b>)</td>
+    <td><code>VoltageToVolume</code> (<b>7.652.066</b>)</td>
+    <td><code>ResidualUNet3D</code> (<b>1.347.538</b>)</td>
+  </tr>
+  <tr>
+    <td>Cỡ dữ liệu (Train/Val/Test)</td>
+    <td><b>15.000</b> (12.000 / 1.500 / 1.500)</td>
+    <td><b>5.000</b> (4.000 / 500 / 500)</td>
+    <td><b>5.000</b> (4.000 / 500 / 500)</td>
+  </tr>
+  <tr>
+    <td>Chính sách kích thước</td>
+    <td><code>large_train_multiscale_test</code> (Train/Val: 0.75–1.0)</td>
+    <td><code>discrete_scales</code> (0.7, 0.84, 1.0 đều cả 3 tập)</td>
+    <td><code>discrete_scales</code> (0.7, 0.84, 1.0 đều cả 3 tập)</td>
+  </tr>
+  <tr>
+    <td>Miền chuẩn hóa</td>
+    <td><code>tank</code> (mean=-0.01195, std=0.04714)</td>
+    <td><code>voltage_measurements</code> (std=1.20e-5)</td>
+    <td><code>tank</code> (fit trên 4.000 mẫu train)</td>
+  </tr>
+  <tr>
+    <td>Thiết bị / LR / Tiến độ</td>
+    <td>CUDA (AMP) • LR bậc thang • <b>50/50 ep</b></td>
+    <td>CPU • LR 3e-4 cố định • <b>11/50 ep</b></td>
+    <td>CPU • LR 3e-4 cố định • <b>20/20 ep</b></td>
+  </tr>
+</table>
+
+<h2>3. Bảng so sánh kết quả định lượng trên tập Validation</h2>
+<p style="font-size:0.88rem;color:#475569">Đơn vị chiều dài bể: <code>1 đơn vị = 10 cm = 100 mm</code>; kích thước 1 voxel = <code>1.5625 × 1.5625 × 3.125 mm</code>.</p>
+<table>
+  <tr>
+    <th>Chỉ số Validation</th>
+    <th>Lần 1: Inter-ring 15k<br><small>(Best Ep 18 / Last Ep 50)</small></th>
+    <th>Lần 2: STEP5 5k Direct<br><small>(Best Ep 9 / Last Ep 11)</small></th>
+    <th>Lần 3 (MỚI): STEP5 5k 2-Stage<br><small>(Best Ep 18 / Last Ep 20)</small></th>
+  </tr>
+  <tr>
+    <td>Val Loss (tốt nhất)</td>
+    <td class="win">0.05392 (Ep 18)</td>
+    <td>0.11869 (Ep 11)</td>
+    <td><b>0.06026</b> (Ep 18)</td>
+  </tr>
+  <tr>
+    <td>Val Dice (tốt nhất)</td>
+    <td class="win">0.90445 (Ep 18)</td>
+    <td>0.86378 (Ep 9)</td>
+    <td><b>0.89188</b> (Ep 18)</td>
+  </tr>
+  <tr>
+    <td>Val IoU (tốt nhất)</td>
+    <td class="win">0.82952 (Ep 18)</td>
+    <td>0.76654 (Ep 11)</td>
+    <td><b>0.80884</b> (Ep 18)</td>
+  </tr>
+  <tr>
+    <td>Precision / Recall (tại Best Ep)</td>
+    <td>0.9008 / 0.9108</td>
+    <td>0.8614 / 0.8724</td>
+    <td>0.8872 / 0.9004</td>
+  </tr>
+  <tr>
+    <td>Gap Train − Val Dice (tại Best Ep)</td>
+    <td>+1.07% (+2.45% ở Ep 50)</td>
+    <td><b>-0.02%</b> (+0.21% ở Ep 11)</td>
+    <td>+1.24% (+1.59% ở Ep 20)</td>
+  </tr>
+  <tr>
+    <td>Nhận diện mẫu rỗng (Last Ep)</td>
+    <td class="win">165 / 165 (100%)</td>
+    <td class="win">42 / 42 (100%)</td>
+    <td class="win">42 / 42 (100%)</td>
+  </tr>
+  <tr>
+    <td>Sai số tâm 3D TB (<code>centroid_distance</code>, Last Ep)</td>
+    <td class="win">0.563 mm</td>
+    <td>0.566 mm</td>
+    <td>0.582 mm</td>
+  </tr>
+  <tr>
+    <td>Sai số tâm X / Y / Z (Last Ep)</td>
+    <td>0.225 / 0.221 / 0.378 mm</td>
+    <td>0.222 / 0.213 / 0.390 mm</td>
+    <td>0.211 / 0.241 / 0.398 mm</td>
+  </tr>
+  <tr>
+    <td>Sai số chiều cao Z — MAE (Last Ep)</td>
+    <td>3.75 mm</td>
+    <td>2.88 mm</td>
+    <td class="win">2.52 mm</td>
+  </tr>
+  <tr>
+    <td>Sai số chiều cao Z — RMSE (Last Ep)</td>
+    <td>4.50 mm</td>
+    <td>3.64 mm</td>
+    <td class="win">3.35 mm</td>
+  </tr>
+</table>
+
+<h2>4. Phân tích &amp; Đánh giá chuyên sâu</h2>
+<div class="box">
+  <ul>
+    <li><b>So sánh công bằng nhất trên cùng bộ 5.000 mẫu <code>STEP5_32</code> (Lần 3 vs Lần 2):</b> Khi đưa thêm bước tái tạo JAC (Stage 1), mô hình 2 giai đoạn (<b>Lần 3</b>) vượt trội rõ rệt so với mô hình 1 giai đoạn trực tiếp (<b>Lần 2</b>): Val Dice tăng từ <code>0.86378</code> lên <code>0.89188</code> (<b>+2.81%</b>), Val IoU tăng từ <code>0.76654</code> lên <code>0.80884</code> (<b>+4.23%</b>), Val Loss giảm gần một nửa (<code>0.11869 → 0.06026</code>), và sai số chiều cao Z giảm từ <code>2.88 mm</code> xuống còn <b><code>2.52 mm</code></b> (nhỏ hơn 1 voxel trục Z là <code>3.125 mm</code>) — dù số tham số mạng ít hơn <b>5.7 lần</b> (1.35M vs 7.65M).</li>
+    <li><b>Tốc độ hội tụ của <code>STEP5_32</code> 2-stage (Lần 3):</b> Ngay ở Epoch 3, Lần 3 đã đạt <code>val_dice = 0.86375</code> (bằng đúng đỉnh Epoch 9 của Lần 2), sau đó tiếp tục tăng đều tới đỉnh <code>0.89188</code> ở Epoch 18.</li>
+    <li><b>So sánh Lần 3 (5.000 mẫu <code>STEP5_32</code>) vs Lần 1 (15.000 mẫu Inter-ring):</b> Khoảng cách giữa 2 bản 2-stage chỉ còn ~<code>1.26%</code> Dice (<code>0.89188</code> vs <code>0.90445</code>), mặc dù Lần 3 mới dùng <b>1/3 dữ liệu train</b> (4.000 vs 12.000 mẫu), giữ nguyên LR <code>3e-4</code> (chưa hạ LR như Lần 1 ở epoch 16), và tập Val của Lần 3 khó hơn vì chứa cả vật thể cỡ <code>0.7</code> (Lần 1 chỉ train/val vật <code>0.75–1.0</code>). Đặc biệt, sai số chiều cao trục Z của Lần 3 (<b>2.52 mm</b>) tốt hơn hẳn Lần 1 (<b>3.75 mm</b>).</li>
+    <li><b>Định vị tâm 3D &amp; mẫu rỗng:</b> Cả 3 mô hình đều nhận diện đúng <b>100% mẫu rỗng</b> trên validation và đạt sai số vị trí tâm 3D cực nhỏ quanh mức <b>0.56–0.58 mm</b> (chưa tới 1/2 kích thước voxel ngang).</li>
+  </ul>
+</div>
+
+<div class="warn">
+  <b>Lưu ý quan trọng khi đưa vào báo cáo:</b>
+  <ul>
+    <li>Tất cả các số liệu trên đều đo trên tập <b>Validation</b>; cả 3 lần train đều <b>chưa có kết quả đánh giá trên tập Test</b> độc lập (cần chạy <code>stage2.evaluate</code> và <code>stage2.export_3d</code> để hoàn thiện bảng Test và phân tích theo từng kích thước/hình dạng).</li>
+    <li><b>Lần 2 (Direct 1-stage)</b> mới chạy 11/50 epoch và chưa hề overfit (gap chỉ +0.21%), nên con số <code>0.86378</code> chưa phải giới hạn cuối cùng của kiến trúc <code>VoltageToVolume</code>.</li>
+    <li><b>Lần 3 (STEP5 2-stage)</b> vẫn dùng LR cố định <code>3e-4</code>; nếu tiếp tục <code>--resume</code> với lịch giảm LR (<code>1e-4</code>) lên 30–50 epoch, khả năng cao có thể tiến sát hoặc vượt mốc <code>0.90</code> Dice.</li>
+  </ul>
+</div>
+
+
+<h2>5. Kết quả trên tập Test (500 mẫu) &amp; Hình ảnh 2D tĩnh (Lần 3 — STEP5 2-Stage)</h2>
+<div class="cards">
+  <div class="card c3">
+    <div style="font-size:0.82rem;color:#64748b">Test Dice (500 mẫu)</div>
+    <div class="big">0.89396</div>
+    <div>Test IoU: <b>0.81258</b></div>
+  </div>
+  <div class="card c3">
+    <div style="font-size:0.82rem;color:#64748b">Test Precision / Recall</div>
+    <div class="big">0.8912 / 0.9008</div>
+    <div>Nhận diện mẫu rỗng: <b>45 / 45 (100%)</b></div>
+  </div>
+  <div class="card c3">
+    <div style="font-size:0.82rem;color:#64748b">Sai số hình học trên Test (455 mẫu có vật)</div>
+    <div class="big">0.528 mm</div>
+    <div>Sai số chiều cao Z (MAE): <b>3.10 mm</b></div>
+  </div>
+</div>
+
+<table>
+  <tr>
+    <th>Hình dạng</th><th>Tỷ lệ (Scale)</th><th>Số mẫu</th>
+    <th>Dice</th><th>IoU</th><th>Precision</th><th>Recall</th>
+    <th>Sai số tâm 3D</th><th>Sai số cao Z (MAE)</th>
+  </tr>
+  <tr><td>cylinder</td><td>0.7</td><td>53</td><td>0.8952</td><td>0.8108</td><td>0.8904</td><td>0.9023</td><td>0.538 mm</td><td>2.89 mm</td></tr>
+<tr><td>cylinder</td><td>0.84</td><td>49</td><td>0.9090</td><td>0.8341</td><td>0.9234</td><td>0.8982</td><td>0.543 mm</td><td>4.02 mm</td></tr>
+<tr><td>cylinder</td><td>1</td><td>53</td><td>0.9271</td><td>0.8645</td><td>0.9441</td><td>0.9118</td><td>0.399 mm</td><td>4.78 mm</td></tr>
+<tr><td>empty</td><td>0</td><td>45</td><td>1.0000</td><td>1.0000</td><td>1.0000</td><td>1.0000</td><td>—</td><td>0.00 mm</td></tr>
+<tr><td>square</td><td>0.7</td><td>57</td><td>0.8603</td><td>0.7557</td><td>0.8544</td><td>0.8704</td><td>0.604 mm</td><td>2.69 mm</td></tr>
+<tr><td>square</td><td>0.84</td><td>54</td><td>0.8852</td><td>0.7948</td><td>0.8942</td><td>0.8803</td><td>0.517 mm</td><td>4.11 mm</td></tr>
+<tr><td>square</td><td>1</td><td>41</td><td>0.9168</td><td>0.8468</td><td>0.9191</td><td>0.9152</td><td>0.385 mm</td><td>3.73 mm</td></tr>
+<tr><td>triangle</td><td>0.7</td><td>44</td><td>0.7988</td><td>0.6683</td><td>0.7365</td><td>0.8809</td><td>0.737 mm</td><td>2.20 mm</td></tr>
+<tr><td>triangle</td><td>0.84</td><td>45</td><td>0.8543</td><td>0.7475</td><td>0.8563</td><td>0.8573</td><td>0.588 mm</td><td>4.03 mm</td></tr>
+<tr><td>triangle</td><td>1</td><td>59</td><td>0.8955</td><td>0.8114</td><td>0.8904</td><td>0.9020</td><td>0.459 mm</td><td>2.38 mm</td></tr>
+
+</table>
+
+<h3>Ảnh lát cắt 2D (XY, XZ, YZ) &amp; Đường cong huấn luyện (ảnh tĩnh PNG — kéo thả trực tiếp được)</h3>
+<p style="font-size:0.88rem;color:#475569">Không dùng ảnh động GIF; bạn có thể kéo thả hoặc chuột phải lưu trực tiếp các ảnh PNG tĩnh dưới đây:</p>
+<div class="box" style="text-align:center">
+  <p><b>Lát cắt 2D đối chiếu: JAC (raw) / Xác suất / Dự đoán / Ground Truth (FEM)</b><br>
+  <code>stage2/runs/eit_STEP5_5000_2stage/tong_hop_ket_qua/report_3d/comparison_3d.png</code></p>
+  <img src="stage2/runs/eit_STEP5_5000_2stage/tong_hop_ket_qua/report_3d/comparison_3d.png" alt="2D slices comparison" style="max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:8px">
+</div>
+<div class="box" style="text-align:center">
+  <p><b>Đồ thị quá trình huấn luyện (PNG tĩnh)</b><br>
+  <code>stage2/runs/eit_STEP5_5000_2stage/tong_hop_ket_qua/report_3d/training_curves.png</code></p>
+  <img src="stage2/runs/eit_STEP5_5000_2stage/tong_hop_ket_qua/report_3d/training_curves.png" alt="Training curves" style="max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:8px">
+</div>
+
+
+</body>
+</html>

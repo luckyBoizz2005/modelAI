@@ -24,3 +24,10 @@ model/stage2/runs/eit_5000_cuda
 model/stage2/runs/eit_scales_70_84_100_5000_cuda
 # Environment
 .env
+
+# Test predictions & large binary exports
+**/test_predictions/
+**/results_3d.zip
+**/*.vti
+**/*.obj
+**/*.gif

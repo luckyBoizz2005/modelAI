@@ -1,0 +1,14 @@
+{
+  "epoch": 20,
+  "epochs": 20,
+  "phase": "complete",
+  "early_stopping": {
+    "patience": 10,
+    "min_delta": 0.0,
+    "best_score": 0.891877652796024,
+    "best_epoch": 18,
+    "bad_epochs": 2,
+    "stopped": false
+  },
+  "completed_epochs": 20
+}
